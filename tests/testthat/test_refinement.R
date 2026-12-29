@@ -524,6 +524,67 @@ test_that("TER gives the same split from individual data and summary statistics"
   }
 })
 
+test_that("TER reuses a matrix only for identical inputs", {
+  d <- ter_inputs(diag(3), 1:3, 1, key = 1)$design
+  hit <- ter_inputs(stop("unexpected rebuild"), 3:1, 2, d, key = 1)
+  expect_identical(hit$design, d, num.eq = FALSE)
+  expect_identical(hit$r, 3:1)
+  expect_identical(hit$s, 2)
+  next_key <- 1 + .Machine$double.eps
+  miss <- ter_inputs(2 * diag(3), 3:1, 2, d, key = next_key)
+  expect_identical(miss$design$G, 2 * diag(3), num.eq = FALSE)
+})
+
+test_that("TER refreshes the design when panel weights change", {
+  panels <- list(diag(2), matrix(c(1, 0.5, 0.5, 1), 2))
+  d <- structure(list(panel_R = panels, K = 2, nm1 = 100, Xty = 1:2),
+                 class = c("ss_mixture", "ss"))
+  m <- list(omega = c(0.75, 0.25), XtXr = numeric(2), sigma2 = 1)
+  m$runtime <- list(ter = compute_ter_statistics(d, m)$design)
+  m$omega <- rev(m$omega)
+  expect_identical(compute_ter_statistics(d, m)$design$G[1, 2], 37.5, num.eq = FALSE)
+})
+
+test_that("TER refreshes the RSS-lambda design when sigma2 changes", {
+  x <- setup_rss_lambda_data(seed = 31)
+  m <- ibss_initialize(x$data, x$params)
+  m$runtime <- list(ter = compute_ter_statistics(x$data, m)$design)
+  m$sigma2 <- m$sigma2 / 2
+  m <- update_derived_quantities(x$data, x$params, m)
+  fresh <- m
+  fresh$runtime <- NULL
+  expect_identical(compute_ter_statistics(x$data, m), compute_ter_statistics(x$data, fresh),
+                   num.eq = FALSE)
+})
+
+test_that("TER residual scores follow the current fit", {
+  x <- setup_individual_data()
+  m <- compute_residuals(x$data, x$params, x$model, 1)
+  for (shift in c(0, 0.1)) {
+    m$Xr <- m$Xr + shift
+    expect_identical(compute_ter_statistics(x$data, m)$r,
+                     compute_Xty(x$data$X, x$data$y - m$Xr), num.eq = FALSE)
+  }
+})
+
+test_that("TER tile bounds match direct normalization across panels", {
+  set.seed(21)
+  p <- 257L
+  G <- crossprod(matrix(rnorm(37 * p), 37))
+  r <- rnorm(p)
+  d <- ter_inputs(G, r, 1)$design
+  search <- function(x) ter_search_cpp(x, r, matrix(0, p, 2), matrix(0, 2, 2),
+                                        numeric(p), 1, 0L)
+  q <- search(d)
+  rho <- G / outer(d$norm, d$norm)
+  tiles <- split(seq_len(p), ceiling(seq_len(p) / 16))
+  bounds <- unlist(lapply(seq_along(tiles), function(j)
+    vapply(seq_len(j - 1L), function(i) max(abs(rho[tiles[[i]], tiles[[j]]])), 0)))
+  expect_identical(q$bounds, bounds, num.eq = FALSE)
+  d$bounds <- q$bounds
+  expect_identical(search(d), q, num.eq = FALSE)
+})
+
 test_that("TER respects numerical rank and column scaling", {
   search <- function(design, r)
     ter_search_cpp(design, r, matrix(0, 2, 2), matrix(0, 2, 2), c(0, 0), 1, 0L)

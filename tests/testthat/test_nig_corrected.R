@@ -63,6 +63,47 @@ test_that("NIG defaults, explicit settings and verbose hints are respected", {
   }
 })
 
+test_that("NIG variance search matches the full posterior bit for bit", {
+  xx <- c(8, 0, 2.3, 5)
+  xy <- c(sqrt(8 * 10), 0, -1.5, 2)
+  pi <- c(0.4, 0.3, 0, 0.3)
+  explained <- c((xy[1] / sqrt(8))^2, 0, (xy[3] / sqrt(2.3))^2, (2 / sqrt(5))^2)
+  for (tau in list(1, c(1, 1.3, 2, 1.01))) {
+    score <- nig_ser_evaluator(nig_ser_stats(12, xx, xy, 10, 2, 0.3, tau), pi)
+    for (V in c(0, exp(-30), 0.2, exp(30))) {
+      rate <- 0.3 + pmax(10 - explained, 0) + explained / (1 + V * xx / tau)
+      bf <- -0.5 * log1p(V * xx / tau) - 7 * log(rate / 10.3)
+      ref <- apply_ser_lbf(list(pi = pi), bf, NULL, exact_prior = TRUE)
+      expect_identical(score(V), ref$lbf_model, num.eq = FALSE)
+      expect_identical(compute_lbf_NIG(12, xx, xy, 10, NULL, V, 2, 0.3, tau),
+                       bf, num.eq = FALSE)
+    }
+  }
+})
+
+test_that("NIG reuses only identical variance searches", {
+  data <- structure(list(), class = "ss")
+  p <- list(estimate_prior_method = "optim", use_NIG = TRUE, n_effective = 30,
+            alpha0 = 2, beta0 = 1, check_null_threshold = 0, unmappable_effects = "none")
+  m <- list(predictor_weights = c(30, 30), residuals = c(25, 3),
+            yy_residual = 30, pi = c(0.5, 0.5), runtime = list())
+  fit <- function(m) {
+    stats <- compute_ser_statistics(data, p, m, 1)
+    optimize_prior_variance(data, p, m, stats, V_init = 0.2)
+  }
+  s <- compute_ser_statistics(data, p, m, 1)
+  expect_identical(neg_loglik(data, p, m, -2, s),
+                   -loglik(data, p, m, exp(-2), s), num.eq = FALSE)
+  first <- fit(m)
+  expect_identical(fit(first$model)$V, first$V, num.eq = FALSE)
+  for (change in list(list(yy_residual = 40), list(shat2_inflation = c(1.7, 1)),
+                      list(pi = c(0, 1)), list(residuals = c(5, 3)))) {
+    fresh <- fit(modifyList(m, change))$V
+    expect_false(identical(fresh, first$V))
+    expect_identical(fit(modifyList(first$model, change))$V, fresh, num.eq = FALSE)
+  }
+})
+
 test_that("NIG Bayes factors agree with numerical marginalization", {
   x <- c(-2, -1, 0, 1, 2)
   y <- c(-1.5, -0.8, 0.3, 0.6, 1.4)

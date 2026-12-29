@@ -33,38 +33,24 @@ get_var_y.rss_lambda <- function(data, ...) {
 # Initialize SuSiE model
 #' @keywords internal
 initialize_susie_model.rss_lambda <- function(data, params, var_y, ...) {
-  # Base model
   model <- initialize_matrices(data, params, var_y)
+  update_derived_quantities.rss_lambda(data, params, model)
+}
 
-  # Initialize SinvRj and RjSinvRj
+rss_lambda_design <- function(data, model) {
   eigen_R <- get_eigen_R(data, model)
-  D    <- eigen_R$values
-  V    <- eigen_R$vectors
-  Vt   <- t(V)
+  D <- eigen_R$values
+  V <- eigen_R$vectors
+  Vt <- t(V)
   Dinv <- compute_Dinv(model, data)
-
-  model$SinvRj   <- V %*% (Dinv * D * Vt)
-  model$RjSinvRj <- colSums(Vt * (Dinv * D^2 * Vt))
-
-  return(model)
+  list(sigma2 = model$sigma2, SinvRj = V %*% (Dinv * D * Vt),
+       RjSinvRj = colSums(Vt * (Dinv * D^2 * Vt)))
 }
 
 # Initialize fitted values.
 #' @keywords internal
 initialize_fitted.rss_lambda <- function(data, mat_init) {
   return(list(Rz = as.vector(compute_Rv(data, colSums(mat_init$alpha * mat_init$mu)))))
-}
-
-# Validate prior variance
-#' @keywords internal
-validate_prior.rss_lambda <- function(data, params, model, ...) {
-  return(validate_prior.default(data, params, model, ...))
-}
-
-# Track core parameters for tracking
-#' @keywords internal
-track_ibss_fit.rss_lambda <- function(data, params, model, tracking, iter, elbo, ...) {
-  return(track_ibss_fit.default(data, params, model, tracking, iter, elbo, ...))
 }
 
 # =============================================================================
@@ -83,7 +69,7 @@ track_ibss_fit.rss_lambda <- function(data, params, model, tracking, iter, elbo,
 compute_residuals.rss_lambda <- function(data, params, model, l, ...) {
   # Remove lth effect from fitted values (scaled by slot weight)
   sw_l <- get_slot_weight(model, l)
-  Rz_without_l <- model$Rz - sw_l * compute_Rv(data, model$alpha[l, ] * model$mu[l, ])
+  Rz_without_l <- model$Rz - sw_l * effect_product(data, model, l)
 
   # Store unified residuals in model
   model$residuals         <- data$z - Rz_without_l
@@ -130,71 +116,51 @@ SER_posterior_e_loglik.rss_lambda <- function(data, params, model, l) {
 
 # Calculate posterior moments for single effect regression
 #' @keywords internal
-calculate_posterior_moments.rss_lambda <- function(data, params, model, V, l, ...) {
-  shat2 <- 1 / model$RjSinvRj
-  signal    <- as.vector(crossprod(model$SinvRj, model$residuals))
-  betahat   <- signal * (1 / model$RjSinvRj)
-  moments   <- gaussian_ser_moments(betahat, shat2, V)
-
-  # Store posterior moments in model
+calculate_posterior_moments.rss_lambda <- function(data, params, model, V, l, ...,
+    ser_stats = compute_ser_statistics.rss_lambda(data, params, model, l)) {
+  moments <- gaussian_ser_moments(ser_stats$betahat, ser_stats$shat2, V)
   store_ser_moments(model, l, moments)
 }
 
-# Calculate KL divergence
-#' @keywords internal
-compute_kl.rss_lambda <- function(data, params, model, l) {
-  model <- compute_kl.default(data, params, model, l)
-  return(model)
-}
-
-# Expected squared residuals
-#' @keywords internal
-get_ER2.rss_lambda <- function(data, model) {
-  # Eigen decomposition components
+# Hold the posterior and its projections fixed while optimizing sigma2.
+rss_lambda_score <- function(data, model) {
+  model <- precompute_rss_lambda_terms(data, model)
   eigen_R <- get_eigen_R(data, model)
-  D     <- eigen_R$values
-  V     <- eigen_R$vectors
-  Dinv  <- compute_Dinv(model, data)
+  D <- eigen_R$values
+  V <- eigen_R$vectors
+  D2 <- D^2
+  V2t <- t(V^2)
+  Vtz <- get_Vtz(data, model)
+  DVtz <- D * Vtz
+  Vtzbar2 <- crossprod(V, model$zbar)^2
+  ZV2 <- (model$Z %*% V)^2
+  null_norm <- if (is.null(model$z_null_norm2)) data$z_null_norm2 else model$z_null_norm2
 
-  # Cached quantities
-  Vtz   <- get_Vtz(data, model)
-  zbar  <- model$zbar
-  postb2 <- model$diag_postb2
+  function(sigma2, er2_only = FALSE) {
+    d <- sigma2 * D + data$lambda
+    Dinv <- inverse_spectrum(d)
+    weights <- Dinv * D2
+    zSinvz <- sum((Dinv * Vtz) * Vtz)
+    if (data$lambda > 0) zSinvz <- zSinvz + null_norm / data$lambda
+    term2 <- -2 * sum((V %*% (Dinv * DVtz)) * model$zbar)
+    term3 <- sum(Vtzbar2 * weights)
+    term4 <- sum(ZV2 %*% weights)
+    term5 <- sum(colSums(V2t * weights) * model$diag_postb2)
+    er2 <- zSinvz + term2 + term3 - term4 + term5
+    if (er2_only) return(er2)
 
-  # z^T S^{-1} z. When lambda=0, null-space components are projected out.
-  z_null_norm2 <- if (!is.null(model$z_null_norm2)) model$z_null_norm2 else data$z_null_norm2
-  zSinvz <- sum((Dinv * Vtz) * Vtz)
-  if (data$lambda > 0) zSinvz <- zSinvz + z_null_norm2 / data$lambda
-
-  # -2 zbar^T S^{-1} z
-  tmp <- V %*% (Dinv * (D * Vtz))
-  term2 <- -2 * sum(tmp * zbar)
-
-  # zbar^T R S^{-1} R zbar
-  Vtzbar <- crossprod(V, zbar)
-  term3 <- sum((Vtzbar^2) * (Dinv * D^2))
-
-  # RZ2 = sum((Z %*% RSinvR) * Z)
-  VtZ <- model$Z %*% V
-  term4 <- sum((VtZ^2) %*% (Dinv * D^2))
-
-  # diag(RSinvR)^T postb2
-  diag_RSinvR <- rowSums((V^2) * rep(Dinv * D^2, each = nrow(V)))
-  term5 <- sum(diag_RSinvR * postb2)
-
-  return(zSinvz + term2 + term3 - term4 + term5)
+    # At lambda = 0 the null space is projected out.
+    pos <- d[d > 0]
+    -(length(pos) / 2) * log(2 * pi) - 0.5 * sum(log(pos)) - 0.5 * er2
+  }
 }
 
-# Expected log-likelihood
-#' @keywords internal
+get_ER2.rss_lambda <- function(data, model) {
+  rss_lambda_score(data, model)(model$sigma2, er2_only = TRUE)
+}
+
 Eloglik.rss_lambda <- function(data, model) {
-  D <- get_eigen_R(data, model)$values
-  d <- model$sigma2 * D + data$lambda
-  # When lambda=0, zero eigenvalues give d=0; project out null-space.
-  d_pos <- d[d > 0]
-  r_eff <- length(d_pos)
-  return(-(r_eff / 2) * log(2 * pi) - 0.5 *
-           sum(log(d_pos)) - 0.5 * get_ER2.rss_lambda(data, model))
+  rss_lambda_score(data, model)(model$sigma2)
 }
 
 # Log-likelihood for RSS
@@ -235,10 +201,8 @@ neg_loglik.rss_lambda <- function(data, params, model, V_param, ser_stats, ...) 
 update_fitted_values.rss_lambda <- function(data, params, model, l, ...) {
   # Add back lth effect (scaled by slot weight)
   sw_l <- get_slot_weight(model, l)
-  model$Rz <- model$fitted_without_l + sw_l *
-    as.vector(compute_Rv(data, model$alpha[l, ] * model$mu[l, ]))
-  model    <- precompute_rss_lambda_terms(data, model)
-
+  model <- cache_effect_product(data, model, l)
+  model$Rz <- model$fitted_without_l + sw_l * effect_product(data, model, l)
   return(model)
 }
 
@@ -263,11 +227,7 @@ update_variance_components.rss_lambda <- function(data, params, model, ...) {
   if (!isTRUE(params$estimate_residual_variance)) return(list())
 
   upper_bound <- 1 - data$lambda
-  objective <- function(sigma2) {
-    temp_model        <- model
-    temp_model$sigma2 <- sigma2
-    Eloglik.rss_lambda(data, temp_model)
-  }
+  objective <- rss_lambda_score(data, model)
   est_sigma2 <- optimize(objective, interval = c(1e-4, upper_bound),
                          maximum = TRUE)$maximum
   if (objective(est_sigma2) < objective(upper_bound))
@@ -279,17 +239,13 @@ update_variance_components.rss_lambda <- function(data, params, model, ...) {
 # Update derived quantities
 #' @keywords internal
 update_derived_quantities.rss_lambda <- function(data, params, model) {
-  eigen_R <- get_eigen_R(data, model)
-  Dinv <- compute_Dinv(model, data)
-  V    <- eigen_R$vectors
-  D    <- eigen_R$values
-  Vt   <- t(V)
-
-  # Update SinvRj and RjSinvRj
-  model$SinvRj   <- V %*% (Dinv * D * Vt)
-  model$RjSinvRj <- colSums(Vt * (Dinv * (D^2) * Vt))
-
-  return(model)
+  design <- data$lambda_design
+  if (is.null(design) || !is.null(model$eigen_R) ||
+      !identical(model$sigma2, design$sigma2))
+    design <- rss_lambda_design(data, model)
+  model$SinvRj <- design$SinvRj
+  model$RjSinvRj <- design$RjSinvRj
+  model
 }
 
 # =============================================================================

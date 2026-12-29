@@ -164,6 +164,22 @@ summary_stats_working_quantities <- function(z, n = NULL, shat = NULL,
        ser_scale_factors = rep(1, p))
 }
 
+#' @importFrom matrixStats colRanges
+#' @keywords internal
+constant_columns <- function(X) {
+  j <- seq_len(ncol(X))
+  if (is.matrix(X) && !is.object(X) && nrow(X) > 1L) {
+    # Only doubtful ranges need var(), including underflow and overflow.
+    r <- colRanges(X)
+    span2 <- (as.double(r[, 2]) - r[, 1])^2
+    j <- which(!is.finite(span2) | span2 / nrow(X) <= .Machine$double.xmin)
+    if (!length(j)) return(j)
+    X <- X[, j, drop = FALSE]
+  }
+  v <- apply(X, 2, var)
+  j[v == 0 | is.na(v)]
+}
+
 # =============================================================================
 # INDIVIDUAL-LEVEL DATA CONSTRUCTOR
 #
@@ -247,8 +263,7 @@ individual_data_constructor <- function(X, y, L = min(10, ncol(X)),
 
   # Constant column check for regular matrix
   if (is.null(attr(X, "matrix.type")) || attr(X, "matrix.type") != "tfmatrix") {
-    col_vars <- apply(X, 2, var)
-    const_cols <- which(col_vars == 0 | is.na(col_vars))
+    const_cols <- constant_columns(X)
     if (length(const_cols) > 0) {
       warning_message(sprintf("X contains %d constant columns (first few cols: %s).",
                  length(const_cols), paste(head(const_cols, 10), collapse = ", ")))
@@ -588,7 +603,8 @@ sufficient_stats_constructor <- function(Xty, yty, n,
       dXtX <- diag(XtX)
       csd <- sqrt(dXtX / (n - 1))
       csd[csd == 0] <- 1
-      XtX <- t((1 / csd) * XtX) / csd
+      XtX <- if (is.double(XtX) && !is.object(XtX) && isTRUE(all(csd == 1)))
+        t(XtX) else t((1 / csd) * XtX) / csd
       Xty <- Xty / csd
     } else {
       csd <- rep(1, length = p)

@@ -68,6 +68,16 @@ test_that("compute_residuals.individual produces correctly-named residual compon
   expect_true(is.numeric(model$residual_variance) && model$residual_variance > 0)
 })
 
+test_that("individual subclasses can modify residual crossproducts between updates", {
+  x <- setup_individual_data(L = 1)
+  class(x$data) <- c("custom", "individual")
+  m <- compute_residuals(x$data, x$params, x$model, 1)
+  expected <- m$residuals
+  m$residuals[] <- 0
+  expect_identical(compute_residuals(x$data, x$params, m, 1)$residuals,
+                   expected, num.eq = FALSE)
+})
+
 test_that("compute_ser_statistics.individual produces positive shat2", {
   setup <- setup_individual_data()
 

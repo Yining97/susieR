@@ -47,8 +47,13 @@ single_effect_regression <- function(data, params, model, l) {
     V     <- out$V
     model <- out$model
 
-    model <- loglik(data, params, model, V, ser_stats, l)
-    model <- calculate_posterior_moments(data, params, model, V, l)
+    posterior <- function(model, V) {
+      model <- loglik(data, params, model, V, ser_stats, l)
+      if (fixed_design(data))
+        calculate_posterior_moments(data, params, model, V, l, ser_stats = ser_stats)
+      else calculate_posterior_moments(data, params, model, V, l)
+    }
+    model <- posterior(model, V)
     model <- compute_kl(data, params, model, l)
 
     out <- post_loglik_prior_hook(data, params, model, ser_stats,
@@ -59,11 +64,126 @@ single_effect_regression <- function(data, params, model, l) {
     model <- set_prior_variance_l(model, l, V)
     if (isTRUE(params$use_NIG) && params$estimate_prior_method == "EM") {
       # EM changes V after the E-step; return the posterior at the new V.
-      model <- loglik(data, params, model, V, ser_stats, l)
-      model <- calculate_posterior_moments(data, params, model, V, l)
+      model <- posterior(model, V)
     }
     model
   }
+
+# Mixtures can change the design between sweeps. Leave subclasses to dispatch.
+fixed_design <- function(data) {
+  length(class(data)) == 1L && class(data) %in% c("individual", "ss", "rss_lambda")
+}
+
+# Save the unweighted product for KL, fitted values and the next sweep.
+cache_effect_product <- function(data, model, l) {
+  if (is.null(model$runtime) || !fixed_design(data)) return(model)
+  b <- model$alpha[l, ] * model$mu[l, ]
+  model$runtime$products[[l]] <- list(b = b, value = effect_product(data, model, l, b))
+  model
+}
+
+effect_product <- function(data, model, l, b = model$alpha[l, ] * model$mu[l, ]) {
+  products <- model$runtime$products
+  if (l <= length(products) && identical(products[[l]]$b, b, num.eq = FALSE))
+    return(products[[l]]$value)
+  if (!is.null(model$runtime$zero) && isTRUE(all(b == 0)))
+    return(model$runtime$zero)
+  if (inherits(data, "individual")) compute_Xb(data$X, b) else compute_Rv(data, b)
+}
+
+# Individual data and sufficient statistics share the SER after residualization.
+compute_ser_statistics.ss <- function(data, params, model, l, ...) {
+  if (isTRUE(params$use_NIG) && fixed_design(data))
+    return(nig_model_stats(params, model))
+
+  betahat <- (1 / model$predictor_weights) * model$residuals
+  shat2   <- model$residual_variance / model$predictor_weights
+
+  # Inflate shat2 for finite-reference R variance tracking (tau_j^2 / sigma^2)
+  if (!is.null(model$shat2_inflation))
+    shat2 <- shat2 * model$shat2_inflation
+
+  if (params$unmappable_effects == "inf") {
+    return(list(betahat = betahat, shat2 = shat2, optim_init = model$V[l],
+                optim_bounds = c(0, 1), optim_scale = "linear"))
+  }
+  list(betahat = betahat, shat2 = shat2,
+       optim_init = log(max(c(betahat^2 - shat2, 1), na.rm = TRUE)),
+       optim_bounds = c(-30, 15), optim_scale = "log")
+}
+compute_ser_statistics.individual <- compute_ser_statistics.ss
+
+calculate_posterior_moments.ss <- function(data, params, model, V, l, ...,
+                                          ser_stats = nig_model_stats(params, model)) {
+  if (params$use_NIG) {
+    moments <- nig_moments(nig_posterior_parameters(ser_stats, V))
+    model$rv[l] <- sum(model$alpha[l, ] * moments$rv)
+    model$nig$shape[l] <- moments$shape
+    model$nig$rate[l, ] <- moments$rate
+    model$nig$scale2[l, ] <- moments$scale2
+  } else {
+    # Standard Gaussian posterior calculations
+    shat2 <- model$residual_variance / model$predictor_weights
+    if (!is.null(model$shat2_inflation))
+      shat2 <- shat2 * model$shat2_inflation
+
+    betahat <- model$residuals / model$predictor_weights
+    moments <- gaussian_ser_moments(betahat, shat2, V)
+  }
+
+  # Store posterior moments in model
+  store_ser_moments(model, l, moments)
+}
+calculate_posterior_moments.individual <- calculate_posterior_moments.ss
+
+#' @importFrom Matrix colSums
+#' @importFrom stats dnorm cor
+#' @keywords internal
+ser_loglik <- function(data, params, model, V, ser_stats, l = NULL, ...) {
+  if (params$use_NIG) {
+    if (is.null(ser_stats$explained)) ser_stats <- nig_model_stats(params, model)
+    lbf <- nig_ser_evaluator(ser_stats)(V)
+  } else {
+    # Standard Gaussian prior log Bayes factors
+    lbf <- gaussian_ser_lbf(ser_stats$betahat, ser_stats$shat2, V)
+  }
+
+  ser_res <- apply_ser_lbf(model, lbf, ser_stats$shat2, l,
+                           exact_prior = params$use_NIG)
+
+  if (is.null(l)) return(ser_res$lbf_model)
+  model <- ser_res$model
+  if (params$use_NIG) {
+    model$marginal_loglik[l] <- compute_marginal_loglik(
+      ser_res$lbf_model, params$n_effective, ser_stats$yy,
+      params$alpha0, params$beta0, TRUE)
+  } else if (inherits(data, "ss")) {
+    model <- record_R_bf_attenuation(model, ser_stats, lbf, V, l)
+  }
+  model
+}
+loglik.ss <- loglik.individual <- ser_loglik
+
+#' @importFrom matrixStats logSumExp
+#' @keywords internal
+neg_loglik.ss <- function(data, params, model, V_param, ser_stats, ...) {
+  # Convert parameter to V based on optimization scale.  SuSiE-inf optimizes
+  # on the linear scale; the rest use the log scale.
+  V <- if (ser_stats$optim_scale == "log") exp(V_param) else V_param
+
+  if (params$unmappable_effects == "inf") {
+    pw   <- model$predictor_weights
+    infl <- if (!is.null(model$shat2_inflation)) model$shat2_inflation else 1
+    return(-logSumExp(
+      -0.5 * log(1 + V * pw / infl) +
+        V * model$residuals^2 / (2 * infl * (1 + V * pw / infl)) +
+        log(model$pi + sqrt(.Machine$double.eps))
+    ))
+  }
+
+  -ser_loglik(data, params, model, V, ser_stats)
+}
+neg_loglik.individual <- neg_loglik.ss
 
 #' Gaussian single-effect log Bayes factors
 #'
@@ -75,11 +195,24 @@ single_effect_regression <- function(data, params, model, l) {
 #' @keywords internal
 #' @noRd
 gaussian_ser_lbf <- function(betahat, shat2, V) {
-  shat2_safe <- pmax(shat2, .Machine$double.eps)
-  lbf <- -0.5 * log(1 + V / shat2_safe) +
-    0.5 * betahat^2 * V / (shat2_safe * (V + shat2_safe))
-  lbf[!is.finite(betahat) | !is.finite(shat2)] <- 0
-  lbf
+  gaussian_ser_evaluator(betahat, shat2)(V)
+}
+
+# Brent varies only V. With prior weights, return the scalar objective.
+gaussian_ser_evaluator <- function(betahat, shat2, prior_weights = NULL) {
+  h <- 0.5 * betahat^2
+  s <- pmax(shat2, .Machine$double.eps)
+  missing <- !is.finite(betahat) | !is.finite(shat2)
+  if (!is.null(prior_weights)) {
+    log_pi <- log(prior_weights + sqrt(.Machine$double.eps))
+    if (isTRUE(all(s == s[1L]))) s <- s[1L]
+  }
+  function(V) {
+    lbf <- -0.5 * log(1 + V / s) + h * V / (s * (V + s))
+    lbf[missing] <- 0
+    if (is.null(prior_weights)) return(lbf)
+    compute_posterior_weights(lbf + log_pi, log_only = TRUE)
+  }
 }
 
 #' Apply single-effect log Bayes factors to a model
@@ -322,45 +455,62 @@ optimize_prior_variance.default <- function(data, params, model, ser_stats,
                                             alpha   = NULL,
                                             moments = NULL,
                                             V_init  = NULL) {
-  if (isTRUE(params$use_NIG) && params$estimate_prior_method == "optim") {
-    # Bracket separated modes on log(1 + V * mean(d)), as in the simulations.
-    active <- model$predictor_weights > 0 & model$pi > 0
-    V <- V_init
-    score <- function(v) loglik(data, params, model, v, ser_stats)
-    if (any(active)) {
-      dscale <- mean(model$predictor_weights[active])
-      grid <- seq(0, max(30, log1p(V * dscale) + 2), length.out = 61)
-      scores <- vapply(grid, function(t) score(expm1(t) / dscale), 0.0)
-      peaks <- which(scores >= c(-Inf, head(scores, -1)) &
-                       scores >= c(utils::tail(scores, -1), -Inf))
-      candidates <- c(0, V, expm1(grid[peaks]) / dscale)
-      for (k in peaks) {
-        opt <- optimize(function(t) -score(expm1(t) / dscale),
-                        c(grid[max(1, k - 1)], grid[min(length(grid), k + 1)]))
-        candidates <- c(candidates, expm1(opt$minimum) / dscale)
-      }
-      V <- candidates[which.max(vapply(candidates, score, 0.0))]
-    }
-  } else if (params$estimate_prior_method == "EM") {
+  method <- params$estimate_prior_method
+  nig <- isTRUE(params$use_NIG)
+  fast <- method != "EM" && fixed_design(data) &&
+    identical(ser_stats$optim_scale, "log") && (!nig || !is.null(ser_stats$explained))
+  if (fast) {
+    # Only consecutive, identical variance searches can share an optimum.
+    key <- list(V_init, ser_stats, model$pi, method, params$check_null_threshold)
+    last <- model$runtime$prior_opt
+    if (identical(last$key, key, num.eq = FALSE))
+      return(list(V = last$V, model = model))
+
+    score <- if (nig) nig_ser_evaluator(ser_stats, model$pi)
+    else gaussian_ser_evaluator(ser_stats$betahat, ser_stats$shat2, model$pi)
+    neg <- function(t) -score(exp(t))
+  } else {
+    score <- function(V) loglik(data, params, model, V, ser_stats)
+    neg <- function(t) neg_loglik(data, params, model, t, ser_stats)
+  }
+
+  if (nig && method == "optim") {
+    V <- optimize_nig_variance(score, V_init, model$predictor_weights, model$pi)
+  } else if (method == "EM") {
     V <- em_update_prior_variance(data, params, model, alpha, moments, V_init)
   } else {
     V <- optimize_scalar_prior_variance(
-      V_init = V_init,
-      estimate_prior_method = params$estimate_prior_method,
-      neg_loglik_fn = function(V_param)
-        neg_loglik(data, params, model, V_param, ser_stats),
-      loglik_fn = function(V_val)
-        loglik(data, params, model, V_val, ser_stats),
+      V_init = V_init, estimate_prior_method = method,
+      neg_loglik_fn = neg, loglik_fn = score,
       optim_init = ser_stats$optim_init,
       optim_bounds = ser_stats$optim_bounds,
       optim_scale = ser_stats$optim_scale,
       check_null_threshold = params$check_null_threshold)
   }
 
-  if (isTRUE(params$use_NIG) && params$estimate_prior_method != "none" &&
-      loglik(data, params, model, V, ser_stats) <= params$check_null_threshold)
+  if (nig && method != "none" && score(V) <= params$check_null_threshold)
     V <- 0
+  if (fast && !is.null(model$runtime))
+    model$runtime$prior_opt <- list(key = key, V = V)
   list(V = V, model = model)
+}
+
+# Bracket separated modes on log(1 + V * mean(d)), as in the simulations.
+optimize_nig_variance <- function(score, V, xx, pi) {
+  active <- xx > 0 & pi > 0
+  if (!any(active)) return(V)
+  dscale <- mean(xx[active])
+  grid <- seq(0, max(30, log1p(V * dscale) + 2), length.out = 61)
+  scores <- vapply(grid, function(t) score(expm1(t) / dscale), 0.0)
+  peaks <- which(scores >= c(-Inf, head(scores, -1)) &
+                   scores >= c(utils::tail(scores, -1), -Inf))
+  candidates <- c(0, V, expm1(grid[peaks]) / dscale)
+  for (k in peaks) {
+    opt <- optimize(function(t) -score(expm1(t) / dscale),
+                    c(grid[max(1, k - 1)], grid[min(length(grid), k + 1)]))
+    candidates <- c(candidates, expm1(opt$minimum) / dscale)
+  }
+  candidates[which.max(vapply(candidates, score, 0.0))]
 }
 
 # =============================================================================
@@ -379,7 +529,7 @@ optimize_prior_variance.default <- function(data, params, model, ser_stats,
 #'
 #' @keywords internal
 #' @noRd
-single_effect_update <- function(data, params, model, l) {
+single_effect_update <- function(data, params, model, l, update_fit = TRUE) {
 
   # Compute Residuals
   model <- compute_residuals(data, params, model, l)
@@ -387,8 +537,6 @@ single_effect_update <- function(data, params, model, l) {
   # Run Single Effect Regression
   model <- single_effect_regression(data, params, model, l)
 
-  # Update fitted values
-  model <- update_fitted_values(data, params, model, l)
-
-  return(model)
+  if (update_fit) model <- update_fitted_values(data, params, model, l)
+  model
 }

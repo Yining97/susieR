@@ -4,7 +4,7 @@ compute_ter_statistics <- function(data, model) UseMethod("compute_ter_statistic
 compute_ter_statistics.individual <- function(data, model) {
   if (!is.null(attr(data$X, "matrix.type")))
     stop("TER requires an explicit design matrix for individual data.")
-  ter_inputs(NULL, compute_Xty(data$X, data$y - model$Xr), model$sigma2,
+  ter_inputs(NULL, residual_crossprod(data, model, data$y - model$Xr), model$sigma2,
              model$runtime$ter, data$X, attr(data$X, "scaled:center"))
 }
 
@@ -16,14 +16,17 @@ compute_ter_statistics.ss <- function(data, model) {
 compute_ter_statistics.ss_mixture <- function(data, model) {
   if (is.null(data$panel_R)) return(NextMethod())
   w <- get_mixture_omega(data, model)
-  G <- data$nm1 * Reduce("+", Map(`*`, w, data$panel_R))
-  ter_inputs(G, data$Xty - model$XtXr, model$sigma2)
+  ter_inputs(data$nm1 * Reduce("+", Map(`*`, w, data$panel_R)),
+             data$Xty - model$XtXr, model$sigma2, model$runtime$ter,
+             key = list(data$panel_R, data$nm1, w))
 }
 
 compute_ter_statistics.rss_lambda <- function(data, model) {
   e <- get_eigen_R(data, model)
-  G <- e$vectors %*% ((e$values^2 * compute_Dinv(model, data)) * t(e$vectors))
-  ter_inputs(G, crossprod(model$SinvRj, data$z - model$Rz), 1)
+  Dinv <- compute_Dinv(model, data)
+  ter_inputs(e$vectors %*% ((e$values^2 * Dinv) * t(e$vectors)),
+             crossprod(model$SinvRj, data$z - model$Rz), 1,
+             model$runtime$ter, key = list(e, Dinv))
 }
 
 # Request two columns, or the cross-products between two column ranges.
@@ -31,17 +34,22 @@ ter_sparse <- function(X) {
   force(X)
   function(i, j, a, b) {
     if (missing(a)) return(as.numeric(X[, c(i, j)]))
-    as.numeric(crossprod(X[, i:a, drop = FALSE], X[, j:b, drop = FALSE]))
+    left <- X[, i:a, drop = FALSE]
+    right <- if (i == j && a == b) left else X[, j:b, drop = FALSE]
+    as.numeric(crossprod(left, right))
   }
 }
 
-ter_inputs <- function(G, r, s, design = NULL, X = NULL, center = NULL) {
+ter_inputs <- function(G, r, s, design = NULL, X = NULL, center = NULL, key = NULL) {
+  # G is lazy: only materialize a new matrix when its inputs change.
+  if (!identical(key, design$key, num.eq = FALSE)) design <- NULL
   if (is.null(design)) {
     if (is.null(X)) {
       G <- as.matrix(G)
       if (is.integer(G)) storage.mode(G) <- "double"
       d <- diag(G)
       design <- list(G = G, n = 0L, d = d)
+      design$key <- key
     } else {
       d <- attr(X, "d")
       if (is.integer(X)) storage.mode(X) <- "double"
@@ -109,7 +117,8 @@ two_effect_regression <- function(data, params, model) {
   model <- update_fitted_values(data, params, model, b)
   model <- single_effect_update(data, params, model, a)
   model <- single_effect_update(data, params, model, b)
-  stats$design$bounds <- q$bounds
+  # Only the original fixed designs use the bounded second-pass scan.
+  if (is.null(stats$design$key)) stats$design$bounds <- q$bounds
   model$runtime$ter <- stats$design
   model
 }

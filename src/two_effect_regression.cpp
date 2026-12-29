@@ -56,11 +56,15 @@ struct LD {
 
   void block(int i, int a, int j, int b, Vec& z) const {
     z.resize(size_t(a) * b);
+    const double* d = REAL(norm);
     if (!n) {
-      const double* g = REAL(input);
-      for (int k = 0; k < b; ++k)
-        std::copy_n(g + size_t(j+k)*p + i, a, z.data() + k*a);
-    } else if (sparse) {
+      const double* g = REAL(input) + size_t(j)*p + i;
+      for (int l = 0; l < b; ++l)
+        for (int k = 0; k < a; ++k)
+          z[l*a+k] = g[size_t(l)*p+k] / (d[i+k] * d[j+l]);
+      return;
+    }
+    if (sparse) {
       function prod(input);
       doubles val(prod(i+1, j+1, i+a, j+b));
       if (val.size() != R_xlen_t(a)*b) stop("Invalid cross-product size.");
@@ -75,8 +79,8 @@ struct LD {
       for (int k = 0; k < a; ++k) {
         double& r = z[l*a+k];
         if (center.size()) r -= n * center[i+k] * center[j+l];
-        r /= norm[i+k] * norm[j+l];
-        if (n && std::abs(r) >= 1 - n*eps && i+k != j+l)
+        r /= d[i+k] * d[j+l];
+        if (std::abs(r) >= 1 - n*eps && i+k != j+l)
           r = correlation(i+k, j+l, std::copysign(1., r));
       }
   }

@@ -106,8 +106,11 @@ compute_suff_stat <- function(X, y, standardize = FALSE) {
 # Compute inverse eigenvalues for RSS-lambda methods
 #' @keywords internal
 compute_Dinv <- function(model, data) {
-  eigen_R <- get_eigen_R(data, model)
-  Dinv <- 1 / (model$sigma2 * eigen_R$values + data$lambda)
+  inverse_spectrum(model$sigma2 * get_eigen_R(data, model)$values + data$lambda)
+}
+
+inverse_spectrum <- function(d) {
+  Dinv <- 1 / d
   Dinv[is.infinite(Dinv)] <- 0
   return(Dinv)
 }
@@ -250,20 +253,13 @@ estimate_s_rss <- function(z, R, n, r_tol = 1e-08, method = "null-mle") {
   return(s)
 }
 
-# Precompute RSS lambda terms that change per IBSS iteration
-#' @keywords internal
+# Evaluate both posterior moments at the current fit.
 precompute_rss_lambda_terms <- function(data, model) {
-  # Precompute quantities that change per IBSS iteration.
-  # When slot_weights (c_hat) are active, Z and zbar are weighted by sw_l
-  # so that get_ER2.rss_lambda and the omega evaluator see c_hat-weighted
-  # posterior means. diag_postb2 is weighted by sw_l (not sw_l^2) because
-  # E[c_l^2] = c_hat_l for Bernoulli.
-  sw <- if (!is.null(model$slot_weights)) model$slot_weights else rep(1, nrow(model$alpha))
-  model$Z           <- sw * model$alpha * model$mu
-  model$zbar        <- colSums(model$Z)
-  model$diag_postb2 <- colSums(sw * model$alpha * model$mu2)
-
-  return(model)
+  a <- get_slot_weights(model) * model$alpha
+  model$Z <- a * model$mu
+  model$zbar <- colSums(model$Z)
+  model$diag_postb2 <- colSums(a * model$mu2)
+  model
 }
 
 # =============================================================================

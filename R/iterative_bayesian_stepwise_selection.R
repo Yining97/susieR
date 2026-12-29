@@ -204,6 +204,9 @@ ibss_fit <- function(data, params, model) {
 
   L <- nrow(model$alpha)
   use_c_hat <- !is.null(model$c_hat_state)
+  # SuSiE-inf residuals use coefficients directly, not intermediate fits.
+  defer_fit <- !use_c_hat && identical(params$unmappable_effects, "inf") &&
+    (identical(class(data), "individual") || identical(class(data), "ss"))
 
   # SS / ss_mixture: lambda_bias / B_corrected are scalars set per iteration
   # by fit_R_mismatch at the end of the iteration. rss_lambda does not carry
@@ -216,7 +219,7 @@ ibss_fit <- function(data, params, model) {
         next
       }
 
-      model <- single_effect_update(data, params, model, l)
+      model <- single_effect_update(data, params, model, l, !defer_fit || l == L)
 
       if (use_c_hat) {
         model <- update_c_hat(data, model, l)
@@ -324,15 +327,6 @@ adjust_fitted_for_c_hat <- function(data, model, b_bar_l, delta_weight) {
       delta_weight * as.vector(compute_Rv(data, b_bar_l, model$X_meta))
   }
   return(model)
-}
-
-#' @keywords internal
-#' @noRd
-detect_fitted_field <- function(model) {
-  if ("Rz" %in% names(model)) "Rz"
-  else if ("XtXr" %in% names(model)) "XtXr"
-  else if ("Xr" %in% names(model)) "Xr"
-  else stop("Cannot detect fitted-values field on model object.")
 }
 
 #' Recompute fitted = sum_l c_hat[l] * R * bbar[l] from scratch.

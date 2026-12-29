@@ -352,14 +352,11 @@ get_objective <- function(data, params, model) {
 #' @keywords internal
 get_objective.default <- function(data, params, model) {
   if (!is.null(params$unmappable_effects) && params$unmappable_effects == "inf") {
-    # Compute omega
-    L         <- nrow(model$alpha)
-    omega_res <- compute_omega_quantities(data, model$tau2, model$sigma2)
-    omega     <- matrix(0, L, data$p)
-
-    for (l in seq_len(L)) {
-      omega[l, ] <- omega_res$diagXtOmegaX + 1 / model$V[l]
-    }
+    # A standalone call may score the model against a different design.
+    weights <- data[["inf_weights"]]
+    if (is.null(weights))
+      weights <- compute_omega_quantities(data, model$tau2, model$sigma2)$diagXtOmegaX
+    omega <- inf_precision(model, weights)
 
     # Compute total ELBO for infinitesimal effects model
     objective <- compute_elbo_inf(

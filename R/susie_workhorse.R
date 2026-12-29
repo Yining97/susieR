@@ -16,6 +16,12 @@
 susie_workhorse <- function(data, params) {
   ter <- identical(params$refine, "ter")
 
+  # Fixed-lambda refits share the same initial precision matrix.
+  if (identical(class(data), "rss_lambda") && !isTRUE(params$estimate_residual_variance) &&
+      (!is.null(params$L_greedy) || isTRUE(params$refine)) && is.null(data$lambda_design) &&
+      !is.null(params$residual_variance))
+    data$lambda_design <- rss_lambda_design(data, list(sigma2 = unname(params$residual_variance)))
+
   # Greedy-L outer loop. Saturation detected when any one slot's
   # lbf falls below greedy_lbf_cutoff (slot-invariant, single-round verdict).
   # Warm-start across rounds via params$model_init.
@@ -75,6 +81,13 @@ susie_workhorse <- function(data, params) {
     prev_elbo  = -Inf,
     prev_alpha = model$alpha
   )
+  # A cold start already multiplied the all-zero coefficient vector.
+  if (fixed_design(data) && is.null(params$model_init) && all(model$mu == 0))
+    model$runtime$zero <- model[[detect_fitted_field(model)]]
+
+  share_er2 <- (identical(class(data), "individual") || identical(class(data), "ss")) &&
+    isTRUE(params$estimate_residual_variance) && !isTRUE(params$use_NIG) &&
+    identical(params$unmappable_effects, "none")
 
   # Main IBSS iteration loop
   for (iter in seq_len(params$max_iter)) {
@@ -89,8 +102,15 @@ susie_workhorse <- function(data, params) {
     if (isTRUE(params$use_NIG))
       model$sigma2 <- mean(model$rv)
 
-    # Calculate objective and check convergence
-    elbo[iter + 1] <- get_objective(data, params, model)
+    # Only the objective and variance update score the same posterior.
+    scoring <- data
+    if (share_er2 && is.null(model$shat2_inflation))
+      scoring$er2 <- get_ER2(data, model)
+    # Initial omega can use var(y) instead of the requested residual variance.
+    if (identical(params$unmappable_effects, "inf") && fixed_design(data) &&
+        identical(model$omega_var, model$tau2 * data$eigen_values + model$sigma2))
+      scoring$inf_weights <- model$predictor_weights
+    elbo[iter + 1] <- get_objective(scoring, params, model)
     model <- check_convergence(data, params, model, elbo, iter)
 
     # Update convergence state for next iteration
@@ -106,7 +126,8 @@ susie_workhorse <- function(data, params) {
 
       model <- trial
       model$runtime <- list(prev_elbo = value, prev_alpha = model$alpha,
-                            ter = model$runtime$ter)
+                            ter = model$runtime$ter, zero = model$runtime$zero,
+                            products = model$runtime$products)
       model$converged <- FALSE
       model$convergence_reason <- NULL
       elbo[iter + 1] <- value
@@ -116,7 +137,7 @@ susie_workhorse <- function(data, params) {
     # Update variance components if not converged.
     # The method itself checks params to decide what to update,
     # allowing S3 overrides to update additional model parameters
-    model <- update_model_variance(data, params, model)
+    model <- update_model_variance(scoring, params, model)
 
   }
 

@@ -90,6 +90,21 @@ test_that("slot_weight = 0 vs 1 for a slot produces different alpha when model h
                                 tolerance = 1e-8)))
 })
 
+test_that("RSS-lambda scores the posterior at the end of a sweep", {
+  o <- susie_rss_lambda(c(4, 1, 0), diag(3), n = 100, L = 1, lambda = 0.1,
+                        slot_prior = slot_prior_betabinom(1, 2),
+                        estimate_residual_variance = TRUE, init_only = TRUE)
+  m <- ibss_fit(o$data, o$params, ibss_initialize(o$data, o$params))
+  ref <- m
+  ref$alpha <- m$slot_weights * m$alpha
+  ref$slot_weights <- NULL
+  ref <- precompute_rss_lambda_terms(o$data, ref)
+  expect_identical(get_ER2(o$data, m), get_ER2(o$data, ref), num.eq = FALSE)
+  expect_identical(Eloglik(o$data, m), Eloglik(o$data, ref), num.eq = FALSE)
+  variance <- function(x) update_variance_components(o$data, o$params, x)$sigma2
+  expect_identical(variance(m), variance(ref), num.eq = FALSE)
+})
+
 # ---- slot_weights with individual data ----
 
 test_that("susie with slot_prior_betabinom produces valid PIPs and alpha rows sum to 1", {

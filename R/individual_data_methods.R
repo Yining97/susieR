@@ -8,20 +8,6 @@
 # Functions: configure_data, get_var_y
 # =============================================================================
 
-# Configure individual data for specified method
-#' @keywords internal
-configure_data.individual <- function(data, params) {
-  if (params$unmappable_effects == "inf") {
-    # Stay in the individual-data path: thin SVD of standardized X, no XtX.
-    return(add_eigen_decomposition(data, params))
-  }
-  if (params$unmappable_effects %in% c("ash", "ash_filter_archived")) {
-    # Correlation matrix used by the ash masking at every iteration.
-    return(get_xcorr(data)$data)
-  }
-  return(configure_data.default(data, params))
-}
-
 # Get variance of y
 #' @keywords internal
 #' @importFrom stats var
@@ -50,12 +36,7 @@ initialize_susie_model.individual <- function(data, params, var_y, ...) {
   # not attr(X, "d").  Also cache omega_var and XtOmegay for the first
   # SER pass.
   if (params$unmappable_effects == "inf") {
-    omega_res               <- compute_omega_quantities(data, tau2 = 0, sigma2 = var_y)
-    model$omega_var         <- omega_res$omega_var
-    model$predictor_weights <- omega_res$diagXtOmegaX
-    model$XtOmegay          <- as.vector(data$eigen_vectors %*%
-                                           (data$VtXty / omega_res$omega_var))
-
+    model <- refresh_inf_omega(data, model, var_y, tau2 = 0)
     model$tau2  <- 0
     model$theta <- rep(0, data$p)
     return(model)
@@ -86,21 +67,6 @@ initialize_fitted.individual <- function(data, mat_init) {
   return(list(Xr = compute_Xb(data$X, colSums(mat_init$alpha * mat_init$mu))))
 }
 
-# Validate prior variance
-#' @keywords internal
-validate_prior.individual <- function(data, params, model, ...) {
-  return(validate_prior.default(data, params, model, ...))
-}
-
-# Track core parameters across iterations
-#' @keywords internal
-track_ibss_fit.individual <- function(data, params, model, tracking, iter, elbo, ...) {
-  if (params$unmappable_effects %in% c("ash", "ash_filter_archived")) {
-    return(track_ibss_fit.default(data, params, model, tracking, iter, elbo, ...))
-  }
-  return(track_ibss_fit.default(data, params, model, tracking, iter, elbo, ...))
-}
-
 # =============================================================================
 # SINGLE EFFECT REGRESSION & ELBO
 #
@@ -112,34 +78,22 @@ track_ibss_fit.individual <- function(data, params, model, tracking, iter, elbo,
 # calculate_posterior_moments, compute_kl, get_ER2, Eloglik, loglik, neg_loglik
 # =============================================================================
 
+# A null effect can leave the same residual for the next SER or TER.
+residual_crossprod <- function(data, model, r) {
+  if (identical(class(data), "individual") &&
+      identical(r, model$raw_residuals, num.eq = FALSE)) model$residuals
+  else compute_Xty(data$X, r)
+}
+
 # Compute residuals for single effect regression
 #' @keywords internal
 compute_residuals.individual <- function(data, params, model, l, ...) {
-  sw_l <- get_slot_weight(model, l)
-
-  if (params$unmappable_effects == "inf") {
-    sw <- if (!is.null(model$slot_weights)) model$slot_weights else rep(1, nrow(model$alpha))
-    b_minus_l <- colSums(sw * model$alpha * model$mu) - sw_l * model$alpha[l, ] * model$mu[l, ]
-
-    Vtb_minus_l <- as.vector(crossprod(data$eigen_vectors, b_minus_l))
-
-    XtOmegaXb <- as.vector(data$eigen_vectors %*%
-                             (Vtb_minus_l * data$eigen_values / model$omega_var))
-    model$residuals         <- model$XtOmegay - XtOmegaXb
-    model$residual_variance <- 1   # Already incorporated in Omega
-
-    # R inflation uses standard (non-Omega) quantities.
-    XtXr_without_l <- as.vector(data$eigen_vectors %*%
-                                  (data$eigen_values * Vtb_minus_l))
-    r_vec <- data$Xty - XtXr_without_l
-    infl_state <- compute_shat2_inflation(data, model, XtXr_without_l,
-                                          b_minus_l, r_vec)
-    model <- apply_inflation_state(model, infl_state)
-    return(model)
-  }
+  if (params$unmappable_effects == "inf")
+    return(inf_residuals(data, model, l))
 
   # Remove lth effect from fitted values (scaled by slot weight)
-  Xr_without_l <- model$Xr - sw_l * compute_Xb(data$X, model$alpha[l, ] * model$mu[l, ])
+  sw_l <- get_slot_weight(model, l)
+  Xr_without_l <- model$Xr - sw_l * effect_product(data, model, l)
 
   # Compute residuals
   if (params$unmappable_effects %in% c("ash", "ash_filter_archived")) {
@@ -148,46 +102,14 @@ compute_residuals.individual <- function(data, params, model, l, ...) {
   } else {
     R <- data$y - Xr_without_l
   }
-  XtR <- compute_Xty(data$X, R)
 
   # Store unified residuals in model
-  model$residuals         <- XtR
+  model$residuals         <- residual_crossprod(data, model, R)
   model$fitted_without_l  <- Xr_without_l
   model$raw_residuals     <- R
   model$residual_variance <- model$sigma2  # Standard residual variance
 
   return(model)
-}
-
-# Compute SER statistics
-#' @keywords internal
-compute_ser_statistics.individual <- function(data, params, model, l, ...) {
-  betahat <- (1 / model$predictor_weights) * model$residuals
-  shat2   <- model$residual_variance / model$predictor_weights
-
-  # Inflate shat2 for finite-reference R variance tracking (set by the
-  # SuSiE-inf branch in compute_residuals.individual via shat2_inflation).
-  if (!is.null(model$shat2_inflation))
-    shat2 <- shat2 * model$shat2_inflation
-
-  # Optimization parameters
-  if (params$unmappable_effects == "inf") {
-    optim_init   <- model$V[l]
-    optim_bounds <- c(0, 1)
-    optim_scale  <- "linear"
-  } else {
-    optim_init   <- log(max(c(betahat^2 - shat2, 1), na.rm = TRUE))
-    optim_bounds <- c(-30, 15)
-    optim_scale  <- "log"
-  }
-
-  return(list(
-    betahat      = betahat,
-    shat2        = shat2,
-    optim_init   = optim_init,
-    optim_bounds = optim_bounds,
-    optim_scale  = optim_scale
-  ))
 }
 
 # Posterior expected log-likelihood for single effect regression
@@ -207,34 +129,8 @@ SER_posterior_e_loglik.individual <- function(data, params, model, l) {
 
   return(-0.5 * data$n * log(2 * pi * model$sigma2) -
            0.5 / model$sigma2 * (sum(model$raw_residuals * model$raw_residuals)
-                                 - 2 * sum(model$raw_residuals * compute_Xb(data$X, Eb)) +
+                                 - 2 * sum(model$raw_residuals * effect_product(data, model, l, Eb)) +
                                    sum(model$predictor_weights * Eb2)))
-}
-
-# Calculate posterior moments for single effect regression
-#' @keywords internal
-calculate_posterior_moments.individual <- function(data, params, model, V, l, ...) {
-  if (params$use_NIG) {
-    nig_ss <- get_nig_sufficient_stats(data, model)
-    moments <- compute_posterior_moments_NIG(
-      params$n_effective, model$predictor_weights, model$residuals,
-      nig_ss$yy, nig_ss$sxy, V, params$alpha0, params$beta0, nig_ss$tau)
-    model$rv[l] <- sum(model$alpha[l, ] * moments$rv)
-    model$nig$shape[l] <- moments$shape
-    model$nig$rate[l, ] <- moments$rate
-    model$nig$scale2[l, ] <- moments$scale2
-  } else {
-    # Standard Gaussian posterior calculations
-    shat2 <- model$residual_variance / model$predictor_weights
-    if (!is.null(model$shat2_inflation))
-      shat2 <- shat2 * model$shat2_inflation
-
-    betahat <- model$residuals / model$predictor_weights
-    moments <- gaussian_ser_moments(betahat, shat2, V)
-  }
-
-  # Store posterior moments in model
-  store_ser_moments(model, l, moments)
 }
 
 # Calculate KL divergence
@@ -250,7 +146,7 @@ compute_kl.individual <- function(data, params, model, l) {
   if (params$use_NIG) {
     kl <- NA_real_
   } else {
-    # Standard Gaussian KL divergence
+    model <- cache_effect_product(data, model, l)
     loglik_term <- model$lbf[l] + sum(dnorm(model$raw_residuals, 0, sqrt(model$sigma2), log = TRUE))
     kl <- -loglik_term + SER_posterior_e_loglik(data, params, model, l)
   }
@@ -263,6 +159,7 @@ compute_kl.individual <- function(data, params, model, l) {
 # Expected squared residuals
 #' @keywords internal
 get_ER2.individual <- function(data, model) {
+  if (!is.null(data[["er2"]])) return(data$er2)
   Xr_L <- compute_MXt(model$alpha * model$mu, data$X)
   postb2 <- model$alpha * model$mu2
   # For ash, subtract theta contribution from residuals
@@ -270,7 +167,7 @@ get_ER2.individual <- function(data, model) {
   # Slot-weight correction: E[||y - sum_l c_l X beta^(l)||^2] under Bern(chat_l)
   # = ||y - Xr||^2 + sum_l chat_l * E[||X b^(l)||^2] - chat_l^2 * ||X bbar_l||^2
   # When slot_weights is NULL (all weights = 1), reduces to the standard formula.
-  sw <- if (!is.null(model$slot_weights)) model$slot_weights else rep(1, nrow(model$alpha))
+  sw <- get_slot_weights(model)
   per_slot_Eb2 <- as.vector(postb2 %*% model$predictor_weights)  # L-vector
   per_slot_Xb2 <- rowSums(Xr_L^2)                                # L-vector
   return(sum((y_adj - model$Xr)^2) + sum(sw * per_slot_Eb2 - sw^2 * per_slot_Xb2))
@@ -281,63 +178,6 @@ get_ER2.individual <- function(data, model) {
 Eloglik.individual <- function(data, model) {
   return(-data$n / 2 * log(2 * pi * model$sigma2) -
            1 / (2 * model$sigma2) * get_ER2(data, model))
-}
-
-#' @importFrom Matrix colSums
-#' @importFrom stats dnorm
-#' @importFrom stats cor
-#' @keywords internal
-loglik.individual <- function(data, params, model, V, ser_stats, l = NULL, ...) {
-  # Check if using NIG prior
-  if (params$use_NIG) {
-    # Compute log Bayes factors for NIG prior
-    nig_ss <- get_nig_sufficient_stats(data, model)
-    lbf <- compute_lbf_NIG(params$n_effective, model$predictor_weights,
-                           model$residuals, nig_ss$yy, nig_ss$sxy,
-                           V, params$alpha0, params$beta0, nig_ss$tau)
-  } else {
-    # Standard Gaussian prior log Bayes factors
-    lbf <- gaussian_ser_lbf(ser_stats$betahat, ser_stats$shat2, V)
-  }
-
-  ser_res <- apply_ser_lbf(model, lbf, ser_stats$shat2, l,
-                           exact_prior = params$use_NIG)
-
-  # Store in model if l is provided, otherwise return lbf_model for prior variance optimization
-  if (!is.null(l)) {
-    model <- ser_res$model
-
-    # Compute and store marginal log-likelihood for NIG prior
-    if (params$use_NIG) {
-      model$marginal_loglik[l] <- compute_marginal_loglik(ser_res$lbf_model, params$n_effective,
-                                                           nig_ss$yy, params$alpha0, params$beta0,
-                                                           TRUE)
-    }
-    return(model)
-  } else {
-    return(ser_res$lbf_model)
-  }
-}
-
-#' @importFrom matrixStats logSumExp
-#' @keywords internal
-neg_loglik.individual <- function(data, params, model, V_param, ser_stats, ...) {
-  # Convert parameter to V based on optimization scale.  SuSiE-inf optimizes
-  # on the linear scale; the rest use the log scale.
-  V <- if (ser_stats$optim_scale == "log") exp(V_param) else V_param
-
-  if (params$unmappable_effects == "inf") {
-    pw   <- model$predictor_weights
-    infl <- if (!is.null(model$shat2_inflation)) model$shat2_inflation else 1
-    return(-logSumExp(
-      -0.5 * log(1 + V * pw / infl) +
-        V * model$residuals^2 / (2 * infl * (1 + V * pw / infl)) +
-        log(model$pi + sqrt(.Machine$double.eps))
-    ))
-  }
-
-  lbf_model <- loglik.individual(data, params, model, V, ser_stats)
-  return(-lbf_model)
 }
 
 # =============================================================================
@@ -354,76 +194,29 @@ neg_loglik.individual <- function(data, params, model, V_param, ser_stats, ...) 
 #' @keywords internal
 update_fitted_values.individual <- function(data, params, model, l, ...) {
   if (params$unmappable_effects == "inf") {
-    # SuSiE-inf: include theta in fitted values; recompute from scratch
-    # because fitted_without_l is not maintained on the inf path.
-    sw <- if (!is.null(model$slot_weights)) model$slot_weights else rep(1, nrow(model$alpha))
-    b_total <- colSums(sw * model$alpha * model$mu) + model$theta
-    model$Xr <- as.vector(compute_Xb(data$X, b_total))
+    model$Xr <- as.vector(compute_Xb(data$X, get_total_effect(model)))
     return(model)
   }
 
+  # NIG-EM can change the posterior after the KL step.
+  if (isTRUE(params$use_NIG)) model <- cache_effect_product(data, model, l)
   sw_l <- get_slot_weight(model, l)
-  model$Xr <- model$fitted_without_l + sw_l * compute_Xb(data$X, model$alpha[l, ] * model$mu[l, ])
+  model$Xr <- model$fitted_without_l + sw_l * effect_product(data, model, l)
 
   return(model)
-}
-
-# Update variance components for individual data
-#' @keywords internal
-update_variance_components.individual <- function(data, params, model, ...) {
-  if (params$unmappable_effects == "inf") {
-    # SuSiE-inf: identical math to update_variance_components.ss; all eigenspace.
-    # model$predictor_weights == diagXtOmegaX is cached at iter boundaries.
-    L         <- nrow(model$alpha)
-    omega     <- matrix(rep(model$predictor_weights, L), nrow = L, ncol = data$p, byrow = TRUE) +
-      matrix(rep(1 / model$V, data$p), nrow = L, ncol = data$p, byrow = FALSE)
-
-    theta <- compute_theta_blup(data, model)
-
-    if (params$estimate_residual_method == "MLE") {
-      mle_result <- mle_unmappable(data, params, model, omega)
-      return(list(sigma2 = mle_result$sigma2,
-                  tau2   = mle_result$tau2,
-                  theta  = theta))
-    } else {
-      mom_result <- mom_unmappable(data, params, model, omega, model$tau2)
-      return(list(sigma2 = mom_result$sigma2,
-                  tau2   = mom_result$tau2,
-                  theta  = theta))
-    }
-  } else if (params$unmappable_effects == "ash_filter_archived") {
-    # Original filter-based masking (archived for internal diagnostics)
-    return(update_ash_variance_components_filter_archived(data, model, params))
-  } else if (params$unmappable_effects == "ash") {
-    # c_hat + 3 LD-interference heuristics
-    return(update_ash_variance_components(data, model, params))
-  }
-  return(update_variance_components.default(data, params, model, ...))
 }
 
 # Update derived quantities for individual data
 #' @keywords internal
 update_derived_quantities.individual <- function(data, params, model) {
   if (params$unmappable_effects == "inf") {
-    # SuSiE-inf: refresh omega caches with new (tau2, sigma2) and update
-    # the fitted vector to include theta.  Mirrors update_derived_quantities.ss.
-    omega_res               <- compute_omega_quantities(data, model$tau2, model$sigma2)
-    model$omega_var         <- omega_res$omega_var
-    model$predictor_weights <- omega_res$diagXtOmegaX
-    model$XtOmegay          <- as.vector(data$eigen_vectors %*%
-                                           (data$VtXty / omega_res$omega_var))
-
+    model <- refresh_inf_omega(data, model)
     model$Xr <- as.vector(compute_Xb(data$X, get_total_effect(model)))
     return(model)
   }
   if (params$unmappable_effects %in% c("ash", "ash_filter_archived")) {
-    # For ash, recompute full Xr including sparse effects only
-    # (theta is tracked separately via X_theta)
-    # Use slot_weights (c_hat) if available to maintain consistency
-    # with the c_hat-weighted Xr from ibss_fit + update_c_hat.
-    sw <- if (!is.null(model$slot_weights)) model$slot_weights else rep(1, nrow(model$alpha))
-    b <- colSums(sw * model$alpha * model$mu)
-    model$Xr <- as.vector(compute_Xb(data$X, b))
+    # ASH tracks theta separately in X_theta.
+    model$Xr <- as.vector(compute_Xb(data$X, get_sparse_effect(model)))
     return(model)
   }
   return(update_derived_quantities.default(data, params, model))

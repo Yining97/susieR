@@ -255,29 +255,12 @@ compute_colstats <- function(X, center = TRUE, scale = TRUE) {
       csd <- rep(1, p)
     }
   } else {
-    # X is an ordinary dense or sparse matrix. Set sd = 1 when the
-    # column has variance 0.
-    if (center) {
-      cm <- colMeans(X, na.rm = TRUE)
-    } else {
-      cm <- rep(0, p)
-    }
-    if (scale) {
-      csd <- compute_colSds(X)
-      csd[csd == 0] <- 1
-    } else {
-      csd <- rep(1, p)
-    }
-
-    # These two lines of code should give the same result as
-    #
-    #   Y = (t(X) - cm)/csd
-    #   d = rowSums(Y^2)
-    #
-    # for all four combinations of "center" and "scale", but do so
-    # without having to modify X, or create copies of X in memory. In
-    # particular the first line should be equivalent to colSums(X^2).
-    d <- n * colMeans(X)^2 + (n - 1) * compute_colSds(X)^2
+    # Use the unmodified SD for the sum of squares, even for constant columns.
+    sd <- compute_colSds(X)
+    cm <- if (center) colMeans(X, na.rm = TRUE) else rep(0, p)
+    csd <- if (scale) sd else rep(1, p)
+    csd[csd == 0] <- 1
+    d <- n * colMeans(X)^2 + (n - 1) * sd^2
     d <- (d - n * cm^2) / csd^2
   }
 
@@ -1226,6 +1209,20 @@ compute_omega_quantities <- function(data, tau2, sigma2) {
   list(omega_var = omega_var, diagXtOmegaX = diagXtOmegaX)
 }
 
+refresh_inf_omega <- function(data, model, sigma2 = model$sigma2, tau2 = model$tau2) {
+  res <- compute_omega_quantities(data, tau2, sigma2)
+  model$omega_var <- res$omega_var
+  model$predictor_weights <- res$diagXtOmegaX
+  y <- data$eigen_vectors %*% (data$VtXty / res$omega_var)
+  model$XtOmegay <- if (inherits(data, "individual")) as.vector(y) else y
+  model
+}
+
+inf_precision <- function(model, weights) {
+  L <- nrow(model$alpha)
+  matrix(weights, L, ncol(model$alpha), byrow = TRUE) + 1 / model$V[seq_len(L)]
+}
+
 # Compute unmappable effects coefficient vector using BLUP.
 # Reads model$omega_var and model$XtOmegay (cached at iteration boundaries by
 # initialize_susie_model and update_derived_quantities).  Falls back to
@@ -1264,16 +1261,13 @@ lbf_stabilization <- function(lbf, prior_weights, shat2) {
 
 # Compute alpha and lbf for each effect
 #' @keywords internal
-compute_posterior_weights <- function(lpo) {
-
-  w_weighted     <- exp(lpo - max(lpo))
-  weighted_sum_w <- sum(w_weighted)
-  alpha          <- w_weighted / weighted_sum_w
-
-  return(list(
-    alpha     = alpha,
-    lbf_model = log(weighted_sum_w) + max(lpo)
-  ))
+compute_posterior_weights <- function(lpo, log_only = FALSE) {
+  m <- max(lpo)
+  w <- exp(lpo - m)
+  total <- sum(w)
+  lbf <- log(total) + m
+  if (log_only) return(lbf)
+  list(alpha = w / total, lbf_model = lbf)
 }
 
 # Compute gradient for prior variance optimization
@@ -1305,33 +1299,35 @@ compute_lbf_gradient <- function(alpha, betahat, shat2, V, use_NIG = FALSE) {
 # compute_marginal_loglik, est_residual_variance, update_model_variance
 # =============================================================================
 
+# Diagonal of the posterior second moment projected onto the eigenspace.
+inf_moments <- function(alpha, mu, omega, V, V2, elbo = FALSE) {
+  # Preserve the ELBO's BLAS summation order, transposing only once.
+  if (elbo) Vt <- t(V)
+  project <- function(b) if (elbo) Vt %*% b else crossprod(V, b)
+  b <- colSums(mu * alpha)
+  Vtb <- project(b)
+  d <- Vtb^2
+  tmp <- numeric(ncol(mu))
+  for (l in seq_len(nrow(mu))) {
+    d <- d - project(mu[l, ] * alpha[l, ])^2
+    tmp <- tmp + alpha[l, ] * (mu[l, ]^2 + 1 / omega[l, ])
+  }
+  list(b = b, Vtb = Vtb, diag = d + colSums(V2 * tmp))
+}
+
 # Method of Moments variance estimation for unmappable effects methods
 #' @keywords internal
 mom_unmappable <- function(data, params, model, omega, tau2, est_tau2 = TRUE, est_sigma2 = TRUE) {
-  L <- nrow(model$mu)
-
   A <- matrix(0, nrow = 2, ncol = 2)
   A[1, 1] <- data$n
   A[1, 2] <- sum(data$eigen_values)
   A[2, 1] <- A[1, 2]
   A[2, 2] <- sum(data$eigen_values^2)
 
-  # Compute diag(V'MV).  Final accumulator: rowSums(sweep(t(V)^2, 2, tmpD, *))
-  # = sum_j V[j,k]^2 tmpD[j] for each k.  Same summation order as upstream
-  # reference, but with V^2 already cached so we skip the inline t(V)^2.
-  b <- colSums(model$mu * model$alpha)
-  Vtb <- crossprod(data$eigen_vectors, b)
-  diagVtMV <- Vtb^2
-  tmpD <- rep(0, data$p)
-
-  for (l in seq_len(L)) {
-    bl <- model$mu[l, ] * model$alpha[l, ]
-    Vtbl <- crossprod(data$eigen_vectors, bl)
-    diagVtMV <- diagVtMV - Vtbl^2
-    tmpD <- tmpD + model$alpha[l, ] * (model$mu[l, ]^2 + 1 / omega[l, ])
-  }
-
-  diagVtMV <- diagVtMV + rowSums(sweep(t(data$eigen_vectors_sq), 2, tmpD, `*`))
+  m <- inf_moments(model$alpha, model$mu, omega, data$eigen_vectors, data$eigen_vectors_sq)
+  b <- m$b
+  Vtb <- m$Vtb
+  diagVtMV <- m$diag
 
   # Compute x
   x <- rep(0, 2)
@@ -1363,28 +1359,15 @@ mom_unmappable <- function(data, params, model, omega, tau2, est_tau2 = TRUE, es
 # MLE variance estimation for unmappable effects
 #' @keywords internal
 mle_unmappable <- function(data, params, model, omega, est_tau2 = TRUE, est_sigma2 = TRUE) {
-  L <- nrow(model$alpha)
   r <- length(data$eigen_values)   # rank of the stored eigenspace
 
   # Set default ranges
   sigma2_range <- c(0.2 * data$yty / data$n, 1.2 * data$yty / data$n)
   tau2_range   <- c(1e-12, 1.2 * data$yty / (data$n * data$p))
 
-  # Compute diag(V'MV) (same form as mom_unmappable -- preserves the upstream
-  # summation order while using the cached V^2).
-  b        <- colSums(model$mu * model$alpha)
-  Vtb      <- crossprod(data$eigen_vectors, b)
-  diagVtMV <- Vtb^2
-  tmpD     <- rep(0, data$p)
-
-  for (l in seq_len(L)) {
-    bl       <- model$mu[l, ] * model$alpha[l, ]
-    Vtbl     <- crossprod(data$eigen_vectors, bl)
-    diagVtMV <- diagVtMV - Vtbl^2
-    tmpD     <- tmpD + model$alpha[l, ] * (model$mu[l, ]^2 + 1 / omega[l, ])
-  }
-
-  diagVtMV <- diagVtMV + rowSums(sweep(t(data$eigen_vectors_sq), 2, tmpD, `*`))
+  m <- inf_moments(model$alpha, model$mu, omega, data$eigen_vectors, data$eigen_vectors_sq)
+  Vtb <- m$Vtb
+  diagVtMV <- m$diag
 
   # Negative ELBO as function of x = (sigma^2, tau^2).
   # Use (n - r) instead of (n - p): when eigen_values is stored without
@@ -1456,30 +1439,18 @@ mle_unmappable <- function(data, params, model, omega, est_tau2 = TRUE, est_sigm
   return(list(sigma2 = sigma2, tau2 = tau2))
 }
 
-# Extract NIG sufficient statistics from model, regardless of data type
-# This is the ONLY function that needs to know whether we have individual or SS data.
-# All other NIG functions work with (yy, sxy, tau) uniformly.
-#' @keywords internal
+nig_residual_stats <- function(model) {
+  if (!is.null(model$raw_residuals))
+    return(list(yy = sum(model$raw_residuals^2), tau = 1))
+  list(yy = model$yy_residual,
+       tau = if (is.null(model$shat2_inflation)) 1 else model$shat2_inflation)
+}
+
+# Only the KL projection needs the residual correlation.
 get_nig_sufficient_stats <- function(data, model) {
-  if (!is.null(model$raw_residuals)) {
-    # Individual data path: compute from the SER crossproducts. Using cor()
-    # would silently center X and the residuals, which is wrong when the
-    # caller sets intercept = FALSE.
-    yy  <- sum(model$raw_residuals^2)
-    sxy <- model$residuals / sqrt(model$predictor_weights * yy)
-    sxy <- pmin(pmax(sxy, -1), 1)
-    tau <- 1
-  } else {
-    # SS/RSS path: use pre-computed quantities
-    yy  <- model$yy_residual
-    sxy <- model$residuals / sqrt(model$predictor_weights * yy)
-    # Clamp sxy to [-1, 1]: with approximate R from a finite reference,
-    # Cauchy-Schwarz may be violated numerically, giving |sxy| > 1.
-    # This would make rss = yy*(1 - r0*sxy^2) negative, producing NaN in log BF.
-    sxy <- pmin(pmax(sxy, -1), 1)
-    tau <- if (!is.null(model$shat2_inflation)) model$shat2_inflation else 1
-  }
-  list(yy = yy, sxy = sxy, tau = tau)
+  s <- nig_residual_stats(model)
+  sxy <- model$residuals / sqrt(model$predictor_weights * s$yy)
+  list(yy = s$yy, sxy = pmin(pmax(sxy, -1), 1), tau = s$tau)
 }
 
 # Inputs for compute_kl_NIG: single-IG projection of the SER posterior.
@@ -1517,33 +1488,52 @@ compute_lbf_NIG_univariate <- function(x, y, s0, alpha0 = 0, beta0 = 0) {
   return((log(1 - r0) - (n + alpha0) * log(ratio)) / 2)
 }
 
-# b | sigma2 ~ N(0, sigma2 * V); sigma2 ~ IG(a0/2, b0/2).
-# n is the residual dimension after integrating out the intercept.
-#' @keywords internal
-nig_posterior_parameters <- function(n, xx, xy, yy, V, a0, b0, tau = 1) {
+nig_model_stats <- function(params, model) {
+  s <- nig_residual_stats(model)
+  nig_ser_stats(params$n_effective, model$predictor_weights, model$residuals,
+                s$yy, params$alpha0, params$beta0, s$tau)
+}
+
+# The orthogonal decomposition avoids cancellation near a perfect fit.
+# Only the shrinkage factor depends on V during the variance search.
+nig_ser_stats <- function(n, xx, xy, yy, a0, b0, tau) {
   if (n + a0 <= 2)
     stop("NIG posterior second moments require n_effective + alpha0 > 2.")
   active <- xx > 0
   explained <- numeric(length(xx))
   explained[active] <- (xy[active] / sqrt(xx[active]))^2
-  # Orthogonal decomposition avoids cancellation near a perfect fit.
-  omega <- if (V == 0) numeric(length(xx)) else 1 / (xx / tau + 1 / V)
-  rate2 <- b0 + pmax(yy - explained, 0) + explained / (1 + V * xx / tau)
-  list(mu = omega * xy / tau, omega = omega, rate2 = rate2,
-       shape = (n + a0) / 2)
+  list(xx = xx, xy = xy, yy = yy, tau = tau, shape = (n + a0) / 2,
+       explained = explained, base = b0 + pmax(yy - explained, 0),
+       null_rate = b0 + yy, optim_scale = "log")
 }
 
-# Compute log Bayes factors under Normal-Inverse-Gamma (NIG) prior
-#' @keywords internal
+nig_rate2 <- function(s, scaled) s$base + s$explained / (1 + scaled)
+
+nig_ser_evaluator <- function(s, prior_weights = NULL) {
+  if (!is.null(prior_weights)) log_pi <- log(prior_weights)
+  function(V) {
+    scaled <- V * s$xx / s$tau
+    lbf <- -0.5 * log1p(scaled) - s$shape * log(nig_rate2(s, scaled) / s$null_rate)
+    if (is.null(prior_weights)) return(lbf)
+    compute_posterior_weights(lbf + log_pi, log_only = TRUE)
+  }
+}
+
+nig_posterior_parameters <- function(s, V) {
+  omega <- if (V == 0) numeric(length(s$xx)) else 1 / (s$xx / s$tau + 1 / V)
+  list(mu = omega * s$xy / s$tau, omega = omega, shape = s$shape,
+       rate2 = nig_rate2(s, V * s$xx / s$tau))
+}
+
 compute_lbf_NIG <- function(n, xx, xy, yy, sxy, s0, a0, b0, tau = 1) {
-  post <- nig_posterior_parameters(n, xx, xy, yy, s0, a0, b0, tau)
-  -0.5 * log1p(s0 * xx / tau) - post$shape * log(post$rate2 / (b0 + yy))
+  nig_ser_evaluator(nig_ser_stats(n, xx, xy, yy, a0, b0, tau))(s0)
 }
 
-# Compute posterior moments under Normal-Inverse-Gamma (NIG) prior
-#' @keywords internal
 compute_posterior_moments_NIG <- function(n, xx, xy, yy, sxy, s0, a0, b0, tau = 1) {
-  post <- nig_posterior_parameters(n, xx, xy, yy, s0, a0, b0, tau)
+  nig_moments(nig_posterior_parameters(nig_ser_stats(n, xx, xy, yy, a0, b0, tau), s0))
+}
+
+nig_moments <- function(post) {
   rv <- post$rate2 / (2 * post$shape - 2)
   post_var <- post$omega * rv
   list(post_mean = post$mu, post_mean2 = post$mu^2 + post_var,
@@ -1554,8 +1544,8 @@ compute_posterior_moments_NIG <- function(n, xx, xy, yy, sxy, s0, a0, b0, tau = 
 
 # E[b^2/sigma2 | gamma=j] = omega_j + mu_j^2 E[1/sigma2 | gamma=j].
 #' @keywords internal
-update_prior_variance_NIG_EM <- function(n, xx, xy, yy, sxy, pip, s0, a0, b0, tau = 1) {
-  post <- nig_posterior_parameters(n, xx, xy, yy, s0, a0, b0, tau)
+update_prior_variance_NIG_EM <- function(s, pip, V) {
+  post <- nig_posterior_parameters(s, V)
   sum(pip * (post$omega + post$mu^2 * (2 * post$shape) / post$rate2))
 }
 
@@ -2479,7 +2469,7 @@ compute_ash_from_summary_stats <- function(data, b_confident, model, params, con
 run_final_ash_pass <- function(data, params, model) {
   if (isTRUE(getOption("susie.skip_mrash", FALSE))) return(model)
 
-  b_susie <- colSums(get_slot_weights(model) * model$alpha * model$mu)
+  b_susie <- get_sparse_effect(model)
   is_individual <- inherits(data, "individual")
 
   # Dispatch to individual (mr.ash) or SS (mr.ash.rss) backend
@@ -2511,26 +2501,11 @@ run_final_ash_pass <- function(data, params, model) {
 compute_elbo_inf <- function(alpha, mu, omega, lbf, sigma2, tau2, n, p,
                              eigen_vectors, eigen_values, VtXty, yty,
                              eigen_vectors_sq = NULL) {
-  L <- nrow(mu)
-  r <- length(eigen_values)        # rank of the stored eigenspace
-  # Use cached V^2 (p x r) if available to skip the inline V^2; otherwise
-  # form it.  Summation order matches the upstream reference.
-  if (is.null(eigen_vectors_sq))
-    eigen_vectors_sq <- eigen_vectors^2
-
-  b <- colSums(mu * alpha)
-  Vtb <- t(eigen_vectors) %*% b
-  diagVtMV <- Vtb^2
-  tmpD <- rep(0, p)
-
-  for (l in seq_len(L)) {
-    bl <- mu[l, ] * alpha[l, ]
-    Vtbl <- t(eigen_vectors) %*% bl
-    diagVtMV <- diagVtMV - Vtbl^2
-    tmpD <- tmpD + alpha[l, ] * (mu[l, ]^2 + 1 / omega[l, ])
-  }
-
-  diagVtMV <- diagVtMV + rowSums(sweep(t(eigen_vectors_sq), 2, tmpD, `*`))
+  r <- length(eigen_values)
+  if (is.null(eigen_vectors_sq)) eigen_vectors_sq <- eigen_vectors^2
+  m <- inf_moments(alpha, mu, omega, eigen_vectors, eigen_vectors_sq, elbo = TRUE)
+  Vtb <- m$Vtb
+  diagVtMV <- m$diag
 
   # Compute variance
   var <- tau2 * eigen_values + sigma2

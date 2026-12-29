@@ -102,10 +102,7 @@ susie_ser <- function(z = NULL, bhat = NULL, shat = NULL, n = NULL,
                                 input$sigma2, nw$null_weight)
   V <- model$V[1]
 
-  lbf_model <- function(V_val) {
-    lbf <- gaussian_ser_lbf(betahat, shat2, V_val)
-    apply_ser_lbf(model, lbf, shat2, l = NULL)$lbf_model
-  }
+  lbf_model <- gaussian_ser_evaluator(betahat, shat2, model$pi)
 
   V <- optimize_scalar_prior_variance(
     V_init = V,

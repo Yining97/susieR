@@ -18,6 +18,18 @@ configure_data.default <- function(data, params) {
   return(data)
 }
 
+configure_data.ss <- function(data, params) {
+  if (params$unmappable_effects == "inf") {
+    return(add_eigen_decomposition(data, params))
+  }
+  if (params$unmappable_effects %in% c("ash", "ash_filter_archived")) {
+    # Correlation matrix used by the ash masking at every iteration.
+    return(get_xcorr(data)$data)
+  }
+  return(configure_data.default(data, params))
+}
+configure_data.individual <- configure_data.ss
+
 # Get variance of y
 #' @keywords internal
 get_var_y <- function(data, ...) {
@@ -48,6 +60,15 @@ initialize_susie_model.default <- function(data, params, ...) {
   stop("initialize_susie_model: no method for class '", class(data)[1], "'")
 }
 
+#' @keywords internal
+#' @noRd
+detect_fitted_field <- function(model) {
+  if ("Rz" %in% names(model)) "Rz"
+  else if ("XtXr" %in% names(model)) "XtXr"
+  else if ("Xr" %in% names(model)) "Xr"
+  else stop("Cannot detect fitted-values field on model object.")
+}
+
 # Initialize fitted values
 #' @keywords internal
 initialize_fitted <- function(data, mat_init) {
@@ -67,6 +88,7 @@ validate_prior <- function(data, params, model, ...) {
 validate_prior.default <- function(data, params, model, ...) {
   invisible(TRUE)
 }
+validate_prior.individual <- validate_prior.rss_lambda <- validate_prior.default
 
 # Track core parameters of a susie fit across iterations
 #' @keywords internal
@@ -81,6 +103,7 @@ track_ibss_fit.default <- function(data, params, model, tracking, iter, elbo, ..
   }
   return(tracking)
 }
+track_ibss_fit.individual <- track_ibss_fit.ss <- track_ibss_fit.rss_lambda <- track_ibss_fit.default
 
 # =============================================================================
 # SINGLE EFFECT REGRESSION & ELBO
@@ -121,14 +144,36 @@ get_slot_weights <- function(model) {
   if (is.null(model$slot_weights)) rep(1, nrow(model$alpha)) else model$slot_weights
 }
 
-# Posterior mean of the total effect on the standardized scale: slot-weighted
-# sparse effects plus the unmappable effects (theta) when present. This is the
-# coefficient vector that fitted values, the intercept and coef() share.
-#' @keywords internal
+# Subtract after summing to preserve the residual calculation's rounding.
+get_sparse_effect <- function(model, exclude = NULL) {
+  means <- get_slot_weights(model) * model$alpha * model$mu
+  b <- colSums(means)
+  if (!is.null(exclude)) b <- b - means[exclude, ]
+  b
+}
+
+# Coefficients shared by fitted values, the intercept and coef().
 get_total_effect <- function(model) {
-  b <- colSums(get_slot_weights(model) * model$alpha * model$mu)
+  b <- get_sparse_effect(model)
   if (!is.null(model$theta)) b <- b + model$theta
   b
+}
+
+inf_residuals <- function(data, model, l) {
+  b <- get_sparse_effect(model, exclude = l)
+  v <- as.vector(crossprod(data$eigen_vectors, b))
+  model$residuals <- model$XtOmegay -
+    as.vector(data$eigen_vectors %*% (v * data$eigen_values / model$omega_var))
+  model$residual_variance <- 1
+
+  # Only finite-reference inflation needs the unweighted product.
+  state <- NULL
+  if (!is.null(get_current_R_finite_B(data, model))) {
+    xb <- if (inherits(data, "individual"))
+      as.vector(data$eigen_vectors %*% (data$eigen_values * v)) else compute_Rv(data, b)
+    state <- compute_shat2_inflation(data, model, xb, b, data$Xty - xb)
+  }
+  apply_inflation_state(model, state)
 }
 
 # Compute residuals for single effect regression
@@ -181,6 +226,7 @@ compute_kl.default <- function(data, params, model, l) {
   model$KL[l] <- -model$lbf[l] + SER_posterior_e_loglik(data, params, model, l)
   return(model)
 }
+compute_kl.rss_lambda <- compute_kl.default
 
 # Expected squared residuals
 #' @keywords internal
@@ -281,13 +327,8 @@ em_update_prior_variance <- function(data, params, model, alpha, moments, V_init
 }
 #' @keywords internal
 em_update_prior_variance.default <- function(data, params, model, alpha, moments, V_init) {
-  if (!is.null(params$use_NIG) && params$use_NIG) {
-    nig_ss <- get_nig_sufficient_stats(data, model)
-    return(update_prior_variance_NIG_EM(params$n_effective, model$predictor_weights,
-                                         model$residuals, nig_ss$yy, nig_ss$sxy,
-                                         alpha, V_init, params$alpha0, params$beta0,
-                                         nig_ss$tau))
-  }
+  if (isTRUE(params$use_NIG))
+    return(update_prior_variance_NIG_EM(nig_model_stats(params, model), alpha, V_init))
   # Standard EM update
   sum(alpha * moments$post_mean2)
 }
@@ -318,6 +359,23 @@ update_variance_components <- function(data, params, model, ...) {
   UseMethod("update_variance_components")
 }
 #' @keywords internal
+update_variance_components.ss <- function(data, params, model, ...) {
+  if (params$unmappable_effects == "inf") {
+    omega <- inf_precision(model, model$predictor_weights)
+    theta <- compute_theta_blup(data, model)
+    vc <- if (params$estimate_residual_method == "MLE")
+      mle_unmappable(data, params, model, omega)
+    else mom_unmappable(data, params, model, omega, model$tau2)
+    return(list(sigma2 = vc$sigma2, tau2 = vc$tau2, theta = theta))
+  }
+  if (params$unmappable_effects == "ash_filter_archived")
+    return(update_ash_variance_components_filter_archived(data, model, params))
+  if (params$unmappable_effects == "ash")
+    return(update_ash_variance_components(data, model, params))
+  update_variance_components.default(data, params, model, ...)
+}
+update_variance_components.individual <- update_variance_components.ss
+
 update_variance_components.default <- function(data, params, model, ...) {
   if (isTRUE(params$use_NIG)) {
     # GIBSS has one integrated residual variance distribution per effect.
