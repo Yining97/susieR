@@ -15,13 +15,6 @@
 #' @keywords internal
 susie_workhorse <- function(data, params) {
   ter <- identical(params$refine, "ter")
-  if (ter && (!identical(class(data), "ss") || !is.matrix(data$XtX) ||
-              !is.null(data$R_finite_B) || !is.null(params$slot_prior) ||
-              isTRUE(params$null_weight > 0) ||
-              !params$estimate_prior_method %in% c("optim", "none")))
-    stop("refine = 'ter' requires Gaussian SS/RSS with dense matched LD, ",
-         "a fixed or optim-estimated prior variance and no slot prior or null weight.")
-
 
   # Greedy-L outer loop. Saturation detected when any one slot's
   # lbf falls below greedy_lbf_cutoff (slot-invariant, single-round verdict).
@@ -108,8 +101,15 @@ susie_workhorse <- function(data, params) {
       if (!ter) break
       trial <- two_effect_regression(data, params, model)
       if (is.null(trial)) break
+      value <- get_objective(data, params, trial)
+      if (!is.finite(value) || value <= elbo[iter + 1] + params$tol) break
+
       model <- trial
-      elbo[iter + 1] <- model$runtime$prev_elbo
+      model$runtime <- list(prev_elbo = value, prev_alpha = model$alpha,
+                            ter = model$runtime$ter)
+      model$converged <- FALSE
+      model$convergence_reason <- NULL
+      elbo[iter + 1] <- value
       next
     }
 
