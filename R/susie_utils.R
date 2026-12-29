@@ -620,6 +620,13 @@ reconstruct_full_weights <- function(non_null_weights, null_weight) {
 # Validate and Override Parameters
 #' @keywords internal
 validate_and_override_params <- function(params) {
+  if (is.character(params$refine)) {
+    if (!identical(tolower(params$refine), "ter"))
+      stop("refine must be FALSE, TRUE or 'ter'.")
+    params$refine <- "ter"
+  }
+  refining <- isTRUE(params$refine) || identical(params$refine, "ter")
+
 
   # Validate prior tolerance threshold
   if (!is.numeric(params$prior_tol) || length(params$prior_tol) != 1) {
@@ -758,7 +765,7 @@ validate_and_override_params <- function(params) {
   }
 
   # Check for incompatible parameter combinations
-  if (!is.null(params$refine) && params$refine && params$unmappable_effects != "none") {
+  if (refining && params$unmappable_effects != "none") {
     stop("Refinement is not supported with unmappable effects (inf/ash) as it relies on ELBO, ",
          "which is not well-defined for these models. Please set refine = FALSE.")
   }
@@ -841,7 +848,7 @@ validate_and_override_params <- function(params) {
       params$n_effective <- params$n - as.integer(isTRUE(params$intercept))
     if (params$n_effective + params$alpha0 <= 2)
       stop("NIG posterior second moments require n_effective + alpha0 > 2.")
-    if (!is.null(params$refine) && params$refine)
+    if (refining)
       stop("Refinement is not supported with NIG: GIBSS has no joint ELBO.")
     if (params$unmappable_effects != "none" || !is.null(params$slot_prior) ||
         params$estimate_prior_method == "fixed_mixture")

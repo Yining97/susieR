@@ -235,7 +235,12 @@ matrix \code{XtX}.}
 
 \item{refine}{If \code{refine = TRUE}, then an additional
 iterative refinement procedure is used, after the IBSS algorithm,
-to check and escape from local optima (see details).}
+to check and escape from local optima (see details).
+For Gaussian \code{susie_ss()} and \code{susie_rss()} fits with dense
+matched LD, \code{refine = "ter"} tries a two-effect restart at convergence,
+even without credible sets. IBSS resumes within \code{max_iter} only if
+the ELBO increases by more than \code{tol}. Use a fixed or optim-estimated
+prior variance without a slot prior or null weight.}
 
 \item{init_only}{Logical. If \code{TRUE}, return a list with
 \code{data} and \code{params} objects without running the IBSS
