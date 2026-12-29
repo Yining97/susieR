@@ -234,8 +234,7 @@ individual_data_constructor <- function(X, y, L = min(10, ncol(X)),
 
   # When n >> p, holding X in memory at every IBSS iteration is wasteful;
   # nudge the user toward the sufficient-statistics path. The hint is
-  # advisory only and does not gate on `verbose` (matches the style of the
-  # constructor's other hints, e.g. the susie_rss max_iter default).
+  # advisory only and does not gate on `verbose`.
   if (is.matrix(X) && nrow(X) >= 2 * ncol(X)) {
     warning_message(
       "nrow(X) = ", nrow(X), " >= 2 * ncol(X) = ", 2 * ncol(X), ". ",
@@ -750,18 +749,7 @@ summary_stats_constructor <- function(z = NULL, R = NULL, X = NULL,
   if (!is.null(R) && !is.null(X))
     stop("Please provide either R or X, but not both.")
 
-  # Default max_iter for susie_rss-style summary-statistics fitting:
-  # callers (such as susie_rss) that pass max_iter = NULL get the SuSiE-RSS
-  # default of 50 plus a one-time hint. Direct constructor callers keep
-  # the constructor's own `max_iter = 100` default and never see the hint.
-  if (is.null(max_iter)) {
-    max_iter <- 50
-    warning_message("Setting max_iter = 50 for the SuSiE RSS model because ",
-                    "slow convergence is often a sign of unstable summary-statistics ",
-                    "fitting. To disable this message, explicitly set max_iter = 50 ",
-                    "or another value in the susie_rss() call.",
-                    style = "hint")
-  }
+  if (is.null(max_iter)) max_iter <- 100
 
   model_init <- resolve_model_init(model_init, s_init)
 
@@ -1490,17 +1478,7 @@ rss_lambda_constructor <- function(z, R = NULL, X = NULL, n = NULL,
   if (is.list(X) && !is.matrix(X))
     stop("rss_lambda_constructor() accepts only a single X matrix.")
 
-  # Default max_iter for susie_rss_lambda-style fitting (see notes in
-  # summary_stats_constructor). NULL from `susie_rss_lambda` triggers the
-  # default and hint; direct constructor callers keep `max_iter = 100`.
-  if (is.null(max_iter)) {
-    max_iter <- 50
-    warning_message("Setting max_iter = 50 for the SuSiE RSS-lambda model because ",
-                    "slow convergence is often a sign of unstable summary-statistics ",
-                    "fitting. To disable this message, explicitly set max_iter = 50 ",
-                    "or another value in the susie_rss_lambda() call.",
-                    style = "hint")
-  }
+  if (is.null(max_iter)) max_iter <- 100
 
   # PVE-adjust z onto the sigma^2 = 1 scale when n is available
   # (z_method = "score" = identity); same form as summary_stats_constructor.

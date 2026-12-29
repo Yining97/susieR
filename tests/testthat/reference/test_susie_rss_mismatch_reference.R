@@ -221,7 +221,7 @@ for (lam in c(0.01, 0.1, 0.5)) {
   }
 }
 
-test_that("susie_rss_lambda with default max_iter (triggers hint) matches reference", {
+test_that("susie_rss_lambda with default max_iter matches reference", {
   skip_if_no_mismatch_reference()
   d <- .mismatch_make_data()
   args <- list(z = d$z, R = d$R, n = d$n, L = 5, lambda = 0.1)
@@ -229,12 +229,10 @@ test_that("susie_rss_lambda with default max_iter (triggers hint) matches refere
 })
 
 # =============================================================================
-# Part 8: Default max_iter (susie_rss hint path)
+# Part 8: Default max_iter for susie_rss
 # =============================================================================
-# Confirms the max_iter NULL -> 50 + hint resolution that moved from the
-# entry point to the constructor produces identical fits to the reference.
 
-test_that("susie_rss with default max_iter (hint path) matches reference", {
+test_that("susie_rss with default max_iter matches reference", {
   skip_if_no_mismatch_reference()
   d <- .mismatch_make_data()
   args <- list(z = d$z, R = d$R, n = d$n, L = 5)

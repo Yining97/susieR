@@ -185,10 +185,8 @@ variable.}
 \item{na.rm}{Drop any missing values in y from both X and y.}
 
 \item{max_iter}{Maximum number of iterations to perform. When omitted,
-defaults to 300 for NIG. Otherwise, \code{susie} and \code{susie_ss}
-default to 100; \code{susie_rss} and \code{susie_rss_lambda} use
-\code{NULL}, which selects 50 with a hint. An explicitly supplied
-iteration limit is retained.}
+defaults to 100 (300 for NIG). An explicitly supplied iteration
+limit is retained.}
 
 \item{L_greedy}{Integer or \code{NULL}. When non-\code{NULL}, run a
 greedy outer loop that grows the number of effects from

@@ -771,7 +771,7 @@ test_that("R and X input paths produce numerically identical results", {
 # END-TO-END susie_rss_lambda
 # =============================================================================
 
-test_that("susie_rss_lambda defaults max_iter to 50 with a hint", {
+test_that("susie_rss_lambda defaults max_iter to 100 without a hint", {
   set.seed(510)
   p <- 10
   n <- 200
@@ -779,13 +779,13 @@ test_that("susie_rss_lambda defaults max_iter to 50 with a hint", {
   R <- cor(X)
   z <- rnorm(p)
 
-  expect_message(
+  expect_no_message(
     obj <- susie_rss_lambda(z = z, R = R, n = n, L = 2,
                             lambda = 0.1, init_only = TRUE,
                             verbose = FALSE),
-    "Setting max_iter = 50 for the SuSiE RSS-lambda model"
+    message = "Setting max_iter"
   )
-  expect_equal(obj$params$max_iter, 50)
+  expect_equal(obj$params$max_iter, 100)
 
   obj2 <- susie_rss_lambda(z = z, R = R, n = n, L = 2,
                            lambda = 0.1, max_iter = 7,
