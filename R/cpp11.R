@@ -12,10 +12,6 @@ mr_ash_rss_cpp <- function(bhat, shat, z, R, var_y, n, sigma2_e, s0, w0, mu1_ini
   .Call(`_susieR_mr_ash_rss_cpp`, bhat, shat, z, R, var_y, n, sigma2_e, s0, w0, mu1_init, tol, max_iter, update_w0, update_sigma, compute_ELBO, standardize)
 }
 
-ter_bounds_cpp <- function(G) {
-  .Call(`_susieR_ter_bounds_cpp`, G)
-}
-
-ter_search_cpp <- function(G, residual, fitted, old, lp, s, active, bounds) {
-  .Call(`_susieR_ter_search_cpp`, G, residual, fitted, old, lp, s, active, bounds)
+ter_search_cpp <- function(design, residual, fitted, old, lp, s, active) {
+  .Call(`_susieR_ter_search_cpp`, design, residual, fitted, old, lp, s, active)
 }

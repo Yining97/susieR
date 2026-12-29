@@ -28,17 +28,10 @@ extern "C" SEXP _susieR_mr_ash_rss_cpp(SEXP bhat, SEXP shat, SEXP z, SEXP R, SEX
 }
 
 // two_effect_regression.cpp
-writable::doubles ter_bounds_cpp(const doubles_matrix<>& G);
-extern "C" SEXP _susieR_ter_bounds_cpp(SEXP G) {
+writable::list ter_search_cpp(const list& design, const doubles& residual, const doubles_matrix<>& fitted, const doubles_matrix<>& old, const doubles& lp, double s, int active);
+extern "C" SEXP _susieR_ter_search_cpp(SEXP design, SEXP residual, SEXP fitted, SEXP old, SEXP lp, SEXP s, SEXP active) {
   BEGIN_CPP11
-    return cpp11::as_sexp(ter_bounds_cpp(cpp11::as_cpp<cpp11::decay_t<const doubles_matrix<>&>>(G)));
-  END_CPP11
-}
-// two_effect_regression.cpp
-writable::list ter_search_cpp(const doubles_matrix<>& G, const doubles& residual, const doubles_matrix<>& fitted, const doubles_matrix<>& old, const doubles& lp, double s, int active, const doubles& bounds);
-extern "C" SEXP _susieR_ter_search_cpp(SEXP G, SEXP residual, SEXP fitted, SEXP old, SEXP lp, SEXP s, SEXP active, SEXP bounds) {
-  BEGIN_CPP11
-    return cpp11::as_sexp(ter_search_cpp(cpp11::as_cpp<cpp11::decay_t<const doubles_matrix<>&>>(G), cpp11::as_cpp<cpp11::decay_t<const doubles&>>(residual), cpp11::as_cpp<cpp11::decay_t<const doubles_matrix<>&>>(fitted), cpp11::as_cpp<cpp11::decay_t<const doubles_matrix<>&>>(old), cpp11::as_cpp<cpp11::decay_t<const doubles&>>(lp), cpp11::as_cpp<cpp11::decay_t<double>>(s), cpp11::as_cpp<cpp11::decay_t<int>>(active), cpp11::as_cpp<cpp11::decay_t<const doubles&>>(bounds)));
+    return cpp11::as_sexp(ter_search_cpp(cpp11::as_cpp<cpp11::decay_t<const list&>>(design), cpp11::as_cpp<cpp11::decay_t<const doubles&>>(residual), cpp11::as_cpp<cpp11::decay_t<const doubles_matrix<>&>>(fitted), cpp11::as_cpp<cpp11::decay_t<const doubles_matrix<>&>>(old), cpp11::as_cpp<cpp11::decay_t<const doubles&>>(lp), cpp11::as_cpp<cpp11::decay_t<double>>(s), cpp11::as_cpp<cpp11::decay_t<int>>(active)));
   END_CPP11
 }
 
@@ -47,8 +40,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_susieR_caisa_cpp",      (DL_FUNC) &_susieR_caisa_cpp,      16},
     {"_susieR_mr_ash_rss_cpp", (DL_FUNC) &_susieR_mr_ash_rss_cpp, 16},
     {"_susieR_random_order",   (DL_FUNC) &_susieR_random_order,    2},
-    {"_susieR_ter_bounds_cpp", (DL_FUNC) &_susieR_ter_bounds_cpp, 1},
-    {"_susieR_ter_search_cpp", (DL_FUNC) &_susieR_ter_search_cpp, 8},
+    {"_susieR_ter_search_cpp", (DL_FUNC) &_susieR_ter_search_cpp, 7},
     {NULL, NULL, 0}
 };
 }

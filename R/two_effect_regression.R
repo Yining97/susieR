@@ -2,13 +2,13 @@
 compute_ter_statistics <- function(data, model) UseMethod("compute_ter_statistics")
 
 compute_ter_statistics.individual <- function(data, model) {
-  ter_inputs(compute_XtX(data$X), compute_Xty(data$X, data$y - model$Xr),
-             model$sigma2, model$runtime$ter)
+  ter_inputs(NULL, compute_Xty(data$X, data$y - model$Xr), model$sigma2,
+             model$runtime$ter, data$X, attr(data$X, "scaled:center"))
 }
 
 compute_ter_statistics.ss <- function(data, model) {
-  ter_inputs(if (is.null(data$X)) data$XtX else crossprod(data$X),
-             data$Xty - model$XtXr, model$sigma2, model$runtime$ter)
+  ter_inputs(data$XtX, data$Xty - model$XtXr, model$sigma2,
+             model$runtime$ter, data$X)
 }
 
 compute_ter_statistics.ss_mixture <- function(data, model) {
@@ -24,12 +24,29 @@ compute_ter_statistics.rss_lambda <- function(data, model) {
   ter_inputs(G, crossprod(model$SinvRj, data$z - model$Rz), 1)
 }
 
-# For a fixed design, form G and its search bounds once per fit.
-ter_inputs <- function(G, r, s, design = NULL) {
+# Sparse inputs supply just the requested cross-products.
+ter_sparse <- function(X) {
+  force(X)
+  function(i, a, j, b)
+    as.matrix(crossprod(X[, i:a, drop = FALSE], X[, j:b, drop = FALSE]))
+}
+
+ter_inputs <- function(G, r, s, design = NULL, X = NULL, center = NULL) {
   if (is.null(design)) {
-    G <- as.matrix(G)
-    if (is.integer(G)) storage.mode(G) <- "double"
-    design <- list(G = G, bounds = ter_bounds_cpp(G))
+    if (is.null(X)) {
+      G <- as.matrix(G)
+      if (is.integer(G)) storage.mode(G) <- "double"
+      d <- diag(G)
+      design <- list(G = G, n = 0L, d = d, norm = d)
+    } else {
+      d <- attr(X, "d")
+      norm <- if (is.null(center)) d else d * attr(X, "scaled:scale")^2
+      if (is.integer(X)) storage.mode(X) <- "double"
+      design <- list(X = if (is.matrix(X)) X else ter_sparse(X),
+                     n = nrow(X), d = d, norm = norm)
+    }
+    design$center <- as.numeric(center)
+    design$norm[design$d <= 0] <- 1
   }
   list(design = design, r = as.vector(r), s = s)
 }
@@ -37,11 +54,11 @@ ter_inputs <- function(G, r, s, design = NULL) {
 # Propose a joint start for two effects and update each by SER.
 two_effect_regression <- function(data, params, model) {
   stats <- compute_ter_statistics(data, model)
-  G <- stats$design$G
+  d <- stats$design$d
   r <- stats$r
   s <- stats$s
   lp <- log(model$pi)
-  lp[diag(G) <= 0] <- -Inf
+  lp[d <= 0] <- -Inf
   if (!length(model$V) || sum(is.finite(lp)) < 2L) return(NULL)
 
   active <- sum(model$V > 0)
@@ -56,15 +73,22 @@ two_effect_regression <- function(data, params, model) {
   rows <- head(order(model$V, decreasing = TRUE), active + 2L)
   w <- get_slot_weights(model)[rows]
   B <- w * (model$alpha * model$mu)[rows, , drop = FALSE]
-  F <- B %*% G
+  if (!is.null(stats$design$G)) {
+    F <- B %*% stats$design$G
+  } else if (length(stats$design$center)) {
+    Y <- compute_MXt(B, data$X)
+    F <- t(as.matrix(crossprod(data$X, t(Y))))
+    F <- sweep(F - tcrossprod(rowSums(Y), stats$design$center),
+               2, attr(data$X, "scaled:scale"), "/")
+  } else F <- compute_BR(data, B)
 
   # Old block ELBO relative to removing both rows. Add their cross term once.
-  second <- (model$alpha * model$mu2)[rows, , drop = FALSE] %*% diag(G)
+  second <- (model$alpha * model$mu2)[rows, , drop = FALSE] %*% d
   kl <- model$KL[rows]
   kl[is.na(kl)] <- 0
   term <- (drop(B %*% r - w * second / 2) + rowSums(B * F)) / s - kl
   old <- outer(term, term, "+") + tcrossprod(B, F) / s
-  q <- ter_search_cpp(G, r, t(F), old, lp, s, active, stats$design$bounds)
+  q <- ter_search_cpp(stats$design, r, t(F), old, lp, s, active)
   if (!length(q)) return(NULL)
 
   # Only the partner needs a point start. The first SER removes row a itself.
@@ -82,6 +106,7 @@ two_effect_regression <- function(data, params, model) {
   model <- update_fitted_values(data, params, model, b)
   model <- single_effect_update(data, params, model, a)
   model <- single_effect_update(data, params, model, b)
+  stats$design$bounds <- q$bounds
   model$runtime$ter <- stats$design
   model
 }

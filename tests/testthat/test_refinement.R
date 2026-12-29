@@ -500,9 +500,11 @@ test_that("TER can split a single fitted effect without forcing a second one", {
 
 test_that("TER gives the same split from individual data and summary statistics", {
   set.seed(14)
-  n <- 200
+  n <- 400
   x <- matrix(rnorm(2 * n), n)
-  X <- cbind(x, 0.7 * rowSums(x) + rnorm(n, sd = 0.25))
+  # Place the two causal variants in different panels with a partial last tile.
+  X <- cbind(x[, 1], 0.7 * rowSums(x) + rnorm(n, sd = 0.35),
+             matrix(rnorm(254 * n), n), x[, 2])
   y <- drop(scale(1.6 * rowSums(x) + rnorm(n)))
   ss <- compute_suff_stat(X, y, standardize = TRUE)
   fit <- function(fun, ...) fun(..., L = 1, refine = "ter",
@@ -512,7 +514,11 @@ test_that("TER gives the same split from individual data and summary statistics"
   rss <- fit(susie_rss, z = ss$Xty / sqrt(n - 1), R = cor(X),
              n = n, z_method = "score", R_finite = FALSE)
   expect_length(raw$sets$cs, 2)
-  for (other in list(suff, rss)) {
+  factor <- fit(susie_rss, z = ss$Xty / sqrt(n - 1), X = X,
+                n = n, z_method = "score", R_finite = FALSE)
+  sparse <- fit(susie, Matrix::Matrix(X, sparse = TRUE), y)
+  expect_setequal(unlist(raw$sets$cs, use.names = FALSE), c(1, ncol(X)))
+  for (other in list(suff, rss, factor, sparse)) {
     expect_equal(unname(other$alpha), unname(raw$alpha))
     expect_equal(other$elbo, raw$elbo)
   }
