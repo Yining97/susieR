@@ -89,7 +89,9 @@ When the sample variance is not provided, the coefficients
 \dQuote{standardized} X, y scale.}
 
 \item{L}{Maximum number of non-zero effects in the model. If L is larger than
-the number of covariates, p, L is set to p.}
+the number of covariates, p, L is set to p.
+With \code{refine = "ter"} and \code{L = 1}, a second effect is added
+only if the two-effect restart improves the ELBO by more than \code{tol}.}
 
 \item{maf}{A p-vector of minor allele frequencies; to be used along with
 \code{maf_thresh} to filter input summary statistics.}

@@ -481,3 +481,19 @@ test_that("run_refine accepts a strictly higher-ELBO candidate when the greedy f
   expect_gt(susie_get_objective(fit_refine),
             susie_get_objective(fit_norefine) + 1e-6)
 })
+
+test_that("TER can split a single fitted effect without forcing a second one", {
+  # SNP 3 tags the sum of SNPs 1 and 2 and has the largest marginal score.
+  R <- matrix(c(1, .6, .88, .6, 1, .88, .88, .88, 1), 3)
+  fit <- function(b, refine) {
+    susie_rss(z = drop(R %*% b), R = R, n = 1e5, z_method = "score",
+              R_finite = FALSE, L = 1, refine = refine)
+  }
+  one <- fit(c(12, 11, 0), FALSE)
+  two <- fit(c(12, 11, 0), "ter")
+  expect_equal(one$sets$cs[[1]], 3)
+  expect_length(two$sets$cs, 2)
+  expect_equal(sort(unlist(two$sets$cs, use.names = FALSE)), 1:2)
+  expect_gt(susie_get_objective(two), susie_get_objective(one))
+  expect_equal(fit(c(0, 0, 20), "ter")$alpha, fit(c(0, 0, 20), FALSE)$alpha)
+})

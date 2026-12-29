@@ -3,10 +3,16 @@
 two_effect_regression <- function(data, params, model) {
   lp <- log(model$pi)
   lp[model$predictor_weights == 0] <- -Inf
-  if (length(model$V) < 2L || sum(is.finite(lp)) < 2L) return(NULL)
+  if (!length(model$V) || sum(is.finite(lp)) < 2L) return(NULL)
+
+  active <- sum(model$V > 0)
+  # For L = 1, add a partner only to the trial. Its old ELBO contribution is zero.
+  if (length(model$V) == 1L) {
+    model <- add_null_effect(model, model$V[1L])
+    model$KL[2L] <- 0
+  }
 
   # Two empty rows suffice to represent all distinct partial residuals.
-  active <- sum(model$V > 0)
   rows <- head(order(model$V, decreasing = TRUE), active + 2L)
   B <- (model$alpha * model$mu)[rows, , drop = FALSE]
   F <- compute_BR(data, B)

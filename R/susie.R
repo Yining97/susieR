@@ -81,6 +81,8 @@
 #'
 #' @param L Maximum number of non-zero effects in the model. If L is larger than
 #' the number of covariates, p, L is set to p.
+#' With \code{refine = "ter"} and \code{L = 1}, a second effect is added
+#' only if the two-effect restart improves the ELBO by more than \code{tol}.
 #'
 #' @param scaled_prior_variance The prior variance, divided by
 #'   \code{var(y)} (or by \code{(1/(n-1))yty} for

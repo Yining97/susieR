@@ -64,7 +64,9 @@ susie_ss(
 \item{n}{The sample size.}
 
 \item{L}{Maximum number of non-zero effects in the model. If L is larger than
-the number of covariates, p, L is set to p.}
+the number of covariates, p, L is set to p.
+With \code{refine = "ter"} and \code{L = 1}, a second effect is added
+only if the two-effect restart improves the ELBO by more than \code{tol}.}
 
 \item{X_colmeans}{A p-vector of column means of \code{X}. If both
 \code{X_colmeans} and \code{y_mean} are provided, the intercept

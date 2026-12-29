@@ -66,7 +66,9 @@ separate low-rank branch. Provide either \code{R} or \code{X}, not
 both.}
 
 \item{L}{Maximum number of non-zero effects in the model. If L is larger than
-the number of covariates, p, L is set to p.}
+the number of covariates, p, L is set to p.
+With \code{refine = "ter"} and \code{L = 1}, a second effect is added
+only if the two-effect restart improves the ELBO by more than \code{tol}.}
 
 \item{lambda}{Regularization parameter for the RSS-lambda likelihood.
 Must be supplied. \code{lambda = "estimate"} estimates lambda from
