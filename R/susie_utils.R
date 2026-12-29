@@ -623,6 +623,8 @@ validate_and_override_params <- function(params) {
   if (is.character(params$refine)) {
     if (!identical(tolower(params$refine), "ter"))
       stop("refine must be FALSE, TRUE or 'ter'.")
+    if (!is.null(params$slot_prior))
+      stop("TER requires the standard SuSiE ELBO. Set slot_prior = NULL.")
     params$refine <- "ter"
   }
   refining <- isTRUE(params$refine) || identical(params$refine, "ter")

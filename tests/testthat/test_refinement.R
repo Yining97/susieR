@@ -523,3 +523,45 @@ test_that("TER gives the same split from individual data and summary statistics"
     expect_equal(other$elbo, raw$elbo)
   }
 })
+
+test_that("TER respects numerical rank and column scaling", {
+  search <- function(design, r)
+    ter_search_cpp(design, r, matrix(0, 2, 2), matrix(0, 2, 2), c(0, 0), 1, 0L)
+
+  set.seed(1)
+  x <- rnorm(61)
+  raw <- function(x, y) {
+    X <- suppressMessages(susie(cbind(x, y), x, L = 1, init_only = TRUE))$data$X
+    ter_inputs(NULL, c(1, 1), 1, X = X, center = colMeans(X))$design
+  }
+  for (sign in c(1, -1))
+    expect_length(search(raw(x, sign*x), c(1, sign)), 0)
+
+  # Distinct columns within rounding distance of a rank-one cross-product.
+  x <- rnorm(10000)
+  near <- raw(x, x + 1e-6 * rnorm(length(x)))
+  expect_true(is.finite(search(near, c(1, -1))$beta))
+  for (s in c(1e-200, 1e200)) {
+    G <- s * matrix(c(1, .9, .9, 1), 2)
+    r <- sqrt(s) * c(2, -1)
+    expect_equal(search(ter_inputs(G, r, 1)$design, r)$beta * sqrt(s), -2.8/.19)
+  }
+})
+
+test_that("a zero-prior variable cannot change the TER proposal", {
+  F <- matrix(c(-3, -3, 0, 2, -2, 4, -1, -2, 1), 3)
+  proposal <- function(z) {
+    r <- c(2, 3, z)
+    ter_search_cpp(ter_inputs(diag(3), r, 1)$design, r, F, matrix(0, 3, 3),
+                   c(0, 0, -Inf), 1, 3L)
+  }
+  expect_identical(proposal(0), proposal(1000))
+})
+
+test_that("TER checks the objective and design before searching", {
+  y <- sin(1:40)
+  expect_error(susie_rss(z = c(1, 2), R = diag(2), n = 100, refine = "ter",
+                         slot_prior = slot_prior_betabinom(1, 1)), "slot_prior")
+  expect_error(susie_trendfilter(y, L = 1, use_mad = FALSE, refine = "ter"),
+               "explicit design")
+})

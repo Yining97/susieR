@@ -2,6 +2,8 @@
 compute_ter_statistics <- function(data, model) UseMethod("compute_ter_statistics")
 
 compute_ter_statistics.individual <- function(data, model) {
+  if (!is.null(attr(data$X, "matrix.type")))
+    stop("TER requires an explicit design matrix for individual data.")
   ter_inputs(NULL, compute_Xty(data$X, data$y - model$Xr), model$sigma2,
              model$runtime$ter, data$X, attr(data$X, "scaled:center"))
 }
@@ -24,11 +26,13 @@ compute_ter_statistics.rss_lambda <- function(data, model) {
   ter_inputs(G, crossprod(model$SinvRj, data$z - model$Rz), 1)
 }
 
-# Sparse inputs supply just the requested cross-products.
+# Request two columns, or the cross-products between two column ranges.
 ter_sparse <- function(X) {
   force(X)
-  function(i, a, j, b)
-    as.matrix(crossprod(X[, i:a, drop = FALSE], X[, j:b, drop = FALSE]))
+  function(i, j, a, b) {
+    if (missing(a)) return(as.numeric(X[, c(i, j)]))
+    as.numeric(crossprod(X[, i:a, drop = FALSE], X[, j:b, drop = FALSE]))
+  }
 }
 
 ter_inputs <- function(G, r, s, design = NULL, X = NULL, center = NULL) {
@@ -37,16 +41,17 @@ ter_inputs <- function(G, r, s, design = NULL, X = NULL, center = NULL) {
       G <- as.matrix(G)
       if (is.integer(G)) storage.mode(G) <- "double"
       d <- diag(G)
-      design <- list(G = G, n = 0L, d = d, norm = d)
+      design <- list(G = G, n = 0L, d = d)
     } else {
       d <- attr(X, "d")
-      norm <- if (is.null(center)) d else d * attr(X, "scaled:scale")^2
       if (is.integer(X)) storage.mode(X) <- "double"
       design <- list(X = if (is.matrix(X)) X else ter_sparse(X),
-                     n = nrow(X), d = d, norm = norm)
+                     n = nrow(X), d = d)
     }
     design$center <- as.numeric(center)
-    design$norm[design$d <= 0] <- 1
+    design$scale <- sqrt(ifelse(d > 0, d, 1))
+    design$norm <- design$scale
+    if (length(center)) design$norm <- design$scale * attr(X, "scaled:scale")
   }
   list(design = design, r = as.vector(r), s = s)
 }
@@ -66,18 +71,16 @@ two_effect_regression <- function(data, params, model) {
   if (length(model$V) == 1L) {
     model <- add_null_effect(model, model$V[1L])
     model$KL[2L] <- 0
-    if (!is.null(model$slot_weights)) model$slot_weights[2L] <- 1
   }
 
   # Two empty rows suffice to represent all distinct partial residuals.
   rows <- head(order(model$V, decreasing = TRUE), active + 2L)
-  w <- get_slot_weights(model)[rows]
-  B <- w * (model$alpha * model$mu)[rows, , drop = FALSE]
+  B <- (model$alpha * model$mu)[rows, , drop = FALSE]
   if (!is.null(stats$design$G)) {
     F <- B %*% stats$design$G
   } else if (length(stats$design$center)) {
     Y <- compute_MXt(B, data$X)
-    F <- t(as.matrix(crossprod(data$X, t(Y))))
+    F <- as.matrix(Y %*% data$X)
     F <- sweep(F - tcrossprod(rowSums(Y), stats$design$center),
                2, attr(data$X, "scaled:scale"), "/")
   } else F <- compute_BR(data, B)
@@ -86,7 +89,7 @@ two_effect_regression <- function(data, params, model) {
   second <- (model$alpha * model$mu2)[rows, , drop = FALSE] %*% d
   kl <- model$KL[rows]
   kl[is.na(kl)] <- 0
-  term <- (drop(B %*% r - w * second / 2) + rowSums(B * F)) / s - kl
+  term <- (drop(B %*% r - second / 2) + rowSums(B * F)) / s - kl
   old <- outer(term, term, "+") + tcrossprod(B, F) / s
   q <- ter_search_cpp(stats$design, r, t(F), old, lp, s, active)
   if (!length(q)) return(NULL)
