@@ -67,7 +67,7 @@ ibss_initialize.default <- function(data, params) {
     fd <- params$model_init$R_finite_diagnostics
     if (!is.null(fd))
       carried_R_mismatch_diag <-
-        fd[intersect(c("ser_model", "R_mismatch_init"), names(fd))]
+        fd[intersect(c("ser_model", "R_mismatch_init", "R_mismatch", "lambda_bias"), names(fd))]
     params$model_init <- extract_model_init_fields(
       params$model_init,
       estimate_residual_variance = params$estimate_residual_variance)
@@ -167,8 +167,13 @@ ibss_initialize.default <- function(data, params) {
   R_mismatch_mode <- if (!is.null(params$R_mismatch)) params$R_mismatch else "none"
   if (R_mismatch_mode != "none" && !is.null(data$R_finite_B) &&
       inherits(data, c("ss", "ss_mixture"))) {
-    model$lambda_bias <- 0
-    model$B_corrected <- data$R_finite_B
+    # Resume the last regional estimate before the next sweep.
+    prev <- carried_R_mismatch_diag$lambda_bias
+    resume <- !is.null(params$model_init) &&
+      identical(carried_R_mismatch_diag$R_mismatch, R_mismatch_mode) &&
+      length(prev) == 1L && is.finite(prev) && prev >= 0
+    model$lambda_bias <- if (resume) prev else 0
+    model$B_corrected <- if (resume) 1 / (1 / data$R_finite_B + prev) else data$R_finite_B
     model$R_finite_B <- data$R_finite_B
     if (is.null(params$model_init))
       model <- initialize_R_mismatch(data, params, model)

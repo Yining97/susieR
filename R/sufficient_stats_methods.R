@@ -151,18 +151,18 @@ compute_residuals.ss <- function(data, params, model, l, ...) {
 # Posterior expected log-likelihood for a single effect regression
 #' @keywords internal
 SER_posterior_e_loglik.ss <- function(data, params, model, l) {
-  Eb  <- model$alpha[l, ] * model$mu[l, ]
-  Eb2 <- model$alpha[l, ] * model$mu2[l, ]
-
-  if (params$unmappable_effects == "inf") {
+  if (params$unmappable_effects == "inf" && is.null(model$shat2_inflation)) {
+    Eb  <- model$alpha[l, ] * model$mu[l, ]
+    Eb2 <- model$alpha[l, ] * model$mu2[l, ]
     # SuSiE-inf: Omega-weighted likelihood
     return(-0.5 * (-2 * sum(Eb * model$residuals) + sum(model$predictor_weights * as.vector(Eb2))))
   } else {
-    # Standard SuSiE and SuSiE-ash
+    shat2 <- model$residual_variance / model$predictor_weights
+    if (!is.null(model$shat2_inflation))
+      shat2 <- shat2 * model$shat2_inflation
     return(gaussian_ser_posterior_e_loglik(
       model$alpha[l, ], model$mu[l, ], model$mu2[l, ],
-      model$residuals / model$predictor_weights,
-      model$residual_variance / model$predictor_weights))
+      model$residuals / model$predictor_weights, shat2))
   }
 }
 
@@ -216,7 +216,7 @@ Eloglik.ss <- function(data, model) {
 # (X'X)^2 element-wise; formed on each call.
 #' @keywords internal
 compute_augmented_eloglik_ss <- function(data, model) {
-  pw     <- data$predictor_weights
+  pw     <- model$predictor_weights
   infl   <- model$shat2_inflation
   sigma2 <- model$sigma2
   p      <- length(pw)
