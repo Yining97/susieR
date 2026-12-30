@@ -32,7 +32,7 @@
 # The adjusted log BF is the one used by the SER update; the nominal log BF
 # recomputes the same SER with the uninflated standard errors.
 #' @keywords internal
-record_R_bf_attenuation <- function(model, ser_stats, lbf_adjusted, V, l) {
+record_R_bf_attenuation <- function(model, ser_stats, lbf_adjusted = NULL, V, l) {
   if (is.null(l) || is.null(model$shat2_inflation))
     return(model)
   infl <- model$shat2_inflation
@@ -40,6 +40,8 @@ record_R_bf_attenuation <- function(model, ser_stats, lbf_adjusted, V, l) {
       !any(is.finite(infl) & infl > 1))
     return(model)
 
+  if (is.null(lbf_adjusted))
+    lbf_adjusted <- gaussian_ser_lbf(ser_stats$betahat, ser_stats$shat2, V)
   shat2_nominal <- ser_stats$shat2 / infl
   lbf_nominal <- gaussian_ser_lbf(ser_stats$betahat, shat2_nominal, V)
   delta <- lbf_nominal - lbf_adjusted
@@ -123,6 +125,15 @@ summarize_R_bf_attenuation <- function(model, threshold = 30) {
   )
   d$R_sensitivity_flag <- flag
   model$R_finite_diagnostics <- d
+  model
+}
+
+# Use the same reliability rule for the initial fit and each TER proposal.
+check_R_reliability <- function(model, params) {
+  threshold <- params$R_sensitivity_threshold
+  model <- summarize_R_bf_attenuation(model, if (is.null(threshold)) 30 else threshold)
+  model$R_finite_diagnostics$R_reliability_flag <-
+    isTRUE(model$artifact_flag) || isTRUE(model$R_finite_diagnostics$R_sensitivity_flag)
   model
 }
 
@@ -436,6 +447,12 @@ compute_mixture_gate <- function(r, eta2, R_finite_B, lambda_bias, sigma2, data,
     stop("z_ref must be a single nonnegative finite numeric value.")
   nm1 <- if (!is.null(data$nm1)) data$nm1 else (data$n - 1)
   if (!is.finite(nm1) || nm1 <= 0) return(rep(1, length(eta2)))
+  # A single-panel reference excludes the extra column for null_weight.
+  if (isTRUE(data$R_finite_diagnostics$p + 1L == length(eta2))) {
+    j <- seq_len(data$R_finite_diagnostics$p)
+    return(c(compute_mixture_gate(r[j], eta2[j], R_finite_B, lambda_bias,
+                                  sigma2, data, z_marginal, z_ref), 0))
+  }
   r_z <- r / sqrt(nm1)
   tau_det2 <- pmax(sigma2 + (1 / R_finite_B + lambda_bias) * eta2,
                    .Machine$double.eps)
@@ -514,6 +531,8 @@ compute_R_mismatch_state <- function(data, params, model, phase = "sweep") {
   r_fit_z  <- (data$Xty - XtXr_full) / sqrt(nm1)
   v_g_full <- max(sum(b_full * XtXr_full), 0)
   s_full   <- XtXr_full^2 / nm1 + v_g_full
+  # The synthetic null column contributes no reference information.
+  if (isTRUE(model$null_index > 0)) s_full[model$null_index] <- 0
 
   R_mismatch_method <- if (!is.null(params$R_mismatch_method))
                          params$R_mismatch_method else "mle"
@@ -523,28 +542,7 @@ compute_R_mismatch_state <- function(data, params, model, phase = "sweep") {
   model$B_corrected <- 1 / (1 / R_finite_B + model$lambda_bias)
   model$R_mismatch_method <- R_mismatch_method
 
-  eigen_R <- get_R_mismatch_eigen(data, model)
-  if (is.null(eigen_R))
-    stop("R_mismatch requires data$eigen_R; ",
-         "summary_stats_constructor should have cached it.")
-  eig_delta_rel <- if (!is.null(params$eig_delta_rel))
-                     params$eig_delta_rel else 1e-3
-  eig_delta_abs <- if (!is.null(params$eig_delta_abs))
-                     params$eig_delta_abs else 0
-  art <- compute_Q_art(eigen_R, r_fit_z, eig_delta_rel, eig_delta_abs)
-  threshold <- if (!is.null(params$artifact_threshold))
-                 params$artifact_threshold else 0.1
-  flagged <- isTRUE(art$evaluable) && isTRUE(art$Q_art > threshold)
-
-  model$Q_art              <- art$Q_art
-  model$artifact_evaluable <- art$evaluable
-  model$artifact_flag      <- flagged
-  model$low_eigen_count    <- art$low_eigen_count
-  model$low_eigen_fraction <- art$low_eigen_count /
-                              length(eigen_R$values)
-  model$eig_delta          <- art$eig_delta
-
-  model$mode_label <- if (flagged) "warning" else "normal"
+  model <- update_R_artifact(data, params, model, r_fit_z)
 
   if (isTRUE(params$track_fit)) {
     keep <- is.finite(r_fit_z) & is.finite(s_full) &
@@ -687,8 +685,7 @@ make_R_mismatch_ser_model <- function(data, params, model, l = 1L) {
   )
   class(ser) <- c("susie", "list")
   ser$pip <- as.vector(ser$alpha[1, ])
-  if (!is.null(data$z))
-    ser$z <- data$z
+  ser$z <- if (is.null(data[["z"]])) data$z_marginal else data[["z"]]
   ser$sets <- get_cs(data, params, ser)
   ser <- get_variable_names(data, ser)
   ser
@@ -733,6 +730,35 @@ get_R_mismatch_eigen <- function(data, model) {
 # Q_art residual R-bias artifact diagnostic
 # =============================================================================
 
+# Evaluate a residual on the reference scale, keeping the fitted bias fixed.
+update_R_artifact <- function(data, params, model, r_fit_z) {
+  eigen_R <- get_R_mismatch_eigen(data, model)
+  if (is.null(eigen_R))
+    stop("R_mismatch requires data$eigen_R; ",
+         "summary_stats_constructor should have cached it.")
+  eig_delta_rel <- if (!is.null(params$eig_delta_rel))
+                     params$eig_delta_rel else 1e-3
+  eig_delta_abs <- if (!is.null(params$eig_delta_abs))
+                     params$eig_delta_abs else 0
+  if (isTRUE(model$null_index > nrow(eigen_R$vectors)))
+    r_fit_z <- r_fit_z[-model$null_index]
+  art <- compute_Q_art(eigen_R, r_fit_z, eig_delta_rel, eig_delta_abs)
+  threshold <- if (!is.null(params$artifact_threshold))
+                 params$artifact_threshold else 0.1
+  flagged <- isTRUE(art$evaluable) && isTRUE(art$Q_art > threshold)
+
+  model$Q_art              <- art$Q_art
+  model$artifact_evaluable <- art$evaluable
+  model$artifact_flag      <- flagged
+  model$low_eigen_count    <- art$low_eigen_count
+  model$low_eigen_fraction <- art$low_eigen_count /
+                              length(eigen_R$values)
+  model$eig_delta          <- art$eig_delta
+
+  model$mode_label <- if (flagged) "warning" else "normal"
+  model
+}
+
 # Fraction of the fitted residual projected onto low-eigenvalue directions of R.
 #   delta = max(eig_delta_abs, eig_delta_rel * max(d))
 #   A_delta = {k : d_k <= delta}
@@ -763,4 +789,133 @@ compute_Q_art <- function(eigen_R, r_fit, eig_delta_rel = 1e-3,
   }
   list(Q_art = proj$fraction, evaluable = TRUE,
        low_eigen_count = proj$low_eigen_count, eig_delta = delta)
+}
+
+# =============================================================================
+# TWO-EFFECT REFINEMENT WITH REFERENCE UNCERTAINTY
+# =============================================================================
+
+# Freeze the rRSS fit and whiten the scores and design on the support of R.
+# The finite term differentiates column normalization. The population term
+# uses the same fixed-scale variance and mixture probabilities as rRSS.
+rss_ter_design <- function(data, fit) {
+  B <- data$R_finite_B
+  if (B <= 1) stop("TER requires more than one reference observation.")
+  s <- sqrt(attr(if (is.null(data$X)) data$XtX else data$X, "d"))
+  s[s == 0] <- 1
+  e <- data$eigen_R
+  if (is.null(e) || length(e$values) != data$p) {
+    e <- if (is.null(data$X)) eigen(t(data$XtX / s) / s, symmetric = TRUE) else
+      eigen_from_X(t(t(data$X) / s), compact = TRUE)
+  }
+  keep <- which(e$values > data$p * .Machine$double.eps * max(e$values))
+  d <- sqrt(e$values[keep])
+  U <- t(e$vectors[, keep, drop = FALSE])
+  X <- d * U
+  F <- U / d
+  b <- s * get_total_effect(fit)
+  g <- drop(X %*% b)
+  eta <- drop(crossprod(X, g))
+  r <- length(d)
+  v <- sum(g^2)
+  H <- diag(v, r) + tcrossprod(g)
+  V <- matrix(0, r, r)
+  if (is.finite(B) && v > 0) {
+    T <- sweep(F, 2, eta, "*") + sweep(X, 2, b, "*")
+    A <- tcrossprod(sweep(X, 2, eta, "*"), T)
+    # Stream T (R o R) T' by columns for a low-rank reference.
+    for (i in seq.int(1L, data$p, by = r)) {
+      j <- i:min(data$p, i + r - 1L)
+      V <- V + tcrossprod(T %*% crossprod(X, X[, j, drop = FALSE])^2,
+                          T[, j, drop = FALSE])
+    }
+    V <- (H - A - t(A) + V / 2) / (B - 1)
+  }
+  lambda <- fit$R_finite_diagnostics$lambda_bias
+  if (isTRUE(lambda > 0) && v > 0) {
+    if (identical(data$R_mismatch, "eb_mix")) {
+      w <- compute_mixture_gate(data$Xty - s * eta, eta^2, B, lambda,
+                                fit$sigma2, data, data$z_marginal, data$eb_mix_z_ref)
+      W <- tcrossprod(sweep(F, 2, sqrt(w), "*"), X)
+      H <- v * tcrossprod(W) + tcrossprod(W %*% g)
+    }
+    V <- V + lambda * H
+  }
+  Y <- F %*% (data$Xty / s)
+  if (v > 0 && (is.finite(B) || isTRUE(lambda > 0))) {
+    L <- t(chol(diag(r) + V / fit$sigma2))
+    X <- forwardsolve(L, X)
+    Y <- forwardsolve(L, Y)
+  }
+  X <- sweep(X, 2, s, "*")
+  colnames(X) <- colnames(fit$alpha)
+  attr(X, "d") <- colSums(X^2)
+  attr(X, "scaled:scale") <- fit$X_column_scale_factors
+  data$X <- X
+  data$XtX <- data$R_finite_B <- data$R_finite_diagnostics <- NULL
+  data$R_mismatch <- "none"
+  data$Xty <- drop(crossprod(X, Y))
+  data
+}
+
+# Evaluate the reportable effects on the original reference. The product
+# cache and SER statistics in the refinement fit use the whitened design.
+rss_ter_check <- function(data, params, model, lambda) {
+  model <- trim_null_effects(data, params, model)
+  model$runtime <- NULL
+  model$XtXr <- compute_Rv(data, get_total_effect(model))
+  if (!is.null(data$eigen_R))
+    model <- update_R_artifact(data, params, model,
+                               (data$Xty - model$XtXr) / sqrt(data$n - 1))
+  model$sets <- get_cs(data, params, model)
+  model$R_finite_diagnostics <- data$R_finite_diagnostics
+  model$predictor_weights <- attr(if (is.null(data$X)) data$XtX else data$X, "d")
+  model$lambda_bias <- lambda
+  if (params$estimate_prior_method != "fixed_mixture") {
+    for (l in model$sets$cs_index) {
+      model <- compute_residuals(data, params, model, l)
+      stats <- compute_ser_statistics(data, params, model, l)
+      model <- record_R_bf_attenuation(model, stats, V = model$V[l], l = l)
+    }
+  }
+  model <- check_R_reliability(model, params)
+  if (model$R_finite_diagnostics$R_reliability_flag) FALSE else model$sets
+}
+
+refine_rss <- function(data, params) {
+  params$refine <- FALSE
+  pilot <- susie_workhorse(data, params)
+  if (!pilot$converged || isTRUE(pilot$R_finite_diagnostics$R_reliability_flag)) {
+    pilot$ter <- list(accepted = 0L, reason = if (pilot$converged) "pilot_flag" else "pilot_limit")
+    return(pilot)
+  }
+
+  original <- params
+  params$ter_check <- function(model)
+    rss_ter_check(data, original, model, pilot$R_finite_diagnostics$lambda_bias)
+  params$L_greedy <- NULL
+  params$L <- nrow(pilot$alpha)
+  params$model_init <- pilot
+  params$refine <- "ter"
+  params$R_mismatch <- "none"
+  params$estimate_residual_variance <- FALSE
+  params$residual_variance <- pilot$sigma2
+  params$convergence_method <- "elbo"
+  params$coverage <- NULL
+  fit <- tryCatch(susie_workhorse(rss_ter_design(data, pilot), params),
+                  susie_prior_error = function(e) "check_prior",
+                  susie_elbo_error = function(e) "nonfinite")
+  if (is.character(fit) || fit$ter$accepted == 0L) {
+    pilot$ter <- if (is.character(fit)) list(accepted = 0L, reason = fit) else fit$ter
+    return(pilot)
+  }
+  # Report on the original scale and use the supplied LD for CS purity.
+  fit$sets <- fit$ter_sets
+  fit$ter_sets <- NULL
+  fit$z <- pilot$z
+  fit$XtXr <- compute_Rv(data, get_total_effect(fit))
+  fields <- intersect(c("R_finite_diagnostics", "R_finite_B",
+                        names(pilot$R_finite_diagnostics)), names(pilot))
+  fit[fields] <- pilot[fields]
+  fit
 }

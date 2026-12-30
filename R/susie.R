@@ -728,6 +728,13 @@ susie_ss <- function(XtX, Xty, yty, n,
 #' @return In addition to the standard \code{"susie"} output (see
 #'   \code{\link{susie}}), the returned object may contain:
 #'
+#' \item{ter}{For \code{refine = "ter"}, \code{accepted} counts joint updates
+#'   followed by a converged fit and \code{reason} records why refinement
+#'   stopped. With reference uncertainty, TER uses a fixed covariance
+#'   estimated from the initial fit. Each converged proposal is checked
+#'   against the original reference. A rejected update preserves the last
+#'   accepted fit. The reference diagnostics describe the initial fit.}
+#'
 #' \item{R_finite_diagnostics}{A list of diagnostics for the
 #'   R-uncertainty correction (only present when \code{R_finite} is provided
 #'   or \code{R_mismatch != "none"}), containing:
@@ -756,7 +763,7 @@ susie_ss <- function(XtX, Xty, yty, n,
 #'     (a credible set's log-BF attenuation \eqn{\ge}
 #'     \code{sensitivity_threshold}) is \code{TRUE});
 #'   \code{SER_fallback} (identical to \code{R_reliability_flag}; \code{TRUE}
-#'     means the one-effect model in \code{ser_model} should be used
+#'     means the one-effect model in \code{ser_model}, when available, should be used
 #'     instead of the full fit).}
 #'
 #' \item{omega_weights}{For multi-panel input, the estimated panel weights
@@ -908,12 +915,6 @@ susie_rss <- function(z = NULL, R = NULL, n = NULL,
 
   # Run main SuSiE algorithm
   model <- susie_workhorse(susie_objects$data, susie_objects$params)
-
-  # SER_fallback mirrors R_reliability_flag: TRUE means use the one-effect
-  # fallback in fit$R_finite_diagnostics$ser_model instead of the full fit.
-  if (!is.null(model$R_finite_diagnostics))
-    model$R_finite_diagnostics$SER_fallback <-
-      isTRUE(model$R_finite_diagnostics$R_reliability_flag)
 
   # Attach multi-panel metadata when the constructor ran sub-fits to pick
   # the mixture-init panel. Users can pick a single-panel fit from

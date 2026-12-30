@@ -421,12 +421,8 @@ ibss_finalize <- function(data, params, model, elbo = NULL, iter = NA_integer_,
       model$R_finite_diagnostics$R_mismatch_init <- model$R_mismatch_init
     if (!is.null(model$R_mismatch_ser_model))
       model$R_finite_diagnostics$ser_model <- model$R_mismatch_ser_model
-    threshold <- if (!is.null(params$R_sensitivity_threshold))
-                   params$R_sensitivity_threshold else 30
-    model <- summarize_R_bf_attenuation(model, threshold)
-    model$R_finite_diagnostics$R_reliability_flag <-
-      isTRUE(model$R_finite_diagnostics$artifact_flag) ||
-      isTRUE(model$R_finite_diagnostics$R_sensitivity_flag)
+    model <- check_R_reliability(model, params)
+    model$R_finite_diagnostics$SER_fallback <- model$R_finite_diagnostics$R_reliability_flag
     if (isTRUE(model$R_finite_diagnostics$R_reliability_flag)) {
       msg <- paste0("Possible summary statistics and R reference mismatch detected. ",
                     "Fine-mapping results may be unreliable; inspect ",

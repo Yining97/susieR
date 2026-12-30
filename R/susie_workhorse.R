@@ -16,6 +16,9 @@
 susie_workhorse <- function(data, params) {
   ter <- identical(params$refine, "ter")
 
+  if (ter && !is.null(data$R_finite_B) && identical(class(data), "ss"))
+    return(refine_rss(data, params))
+
   # Fixed-lambda refits share the same initial precision matrix.
   if (identical(class(data), "rss_lambda") && !isTRUE(params$estimate_residual_variance) &&
       (!is.null(params$L_greedy) || isTRUE(params$refine)) && is.null(data$lambda_design) &&
@@ -68,6 +71,10 @@ susie_workhorse <- function(data, params) {
     return(fit)
   }
 
+  saved <- NULL
+  accepted <- 0L
+  reason <- "no_gain"
+
   # Initialize model object
   model <- ibss_initialize(data, params)
 
@@ -98,7 +105,16 @@ susie_workhorse <- function(data, params) {
       model$runtime$previous <- model[c("alpha", "mu", "mu2", "V")]
 
     # Update all L effects
-    model <- ibss_fit(data, params, model)
+    if (is.null(saved)) {
+      model <- ibss_fit(data, params, model)
+    } else {
+      model <- tryCatch(ibss_fit(data, params, model),
+                        susie_prior_error = function(e) NULL)
+      if (is.null(model)) {
+        reason <- "check_prior"
+        break
+      }
+    }
     if (isTRUE(params$use_NIG))
       model$sigma2 <- mean(model$rv)
 
@@ -110,7 +126,12 @@ susie_workhorse <- function(data, params) {
     if (identical(params$unmappable_effects, "inf") && fixed_design(data) &&
         identical(model$omega_var, model$tau2 * data$eigen_values + model$sigma2))
       scoring$inf_weights <- model$predictor_weights
-    elbo[iter + 1] <- get_objective(scoring, params, model)
+    score <- if (is.null(saved)) get_objective else ter_objective
+    elbo[iter + 1] <- score(scoring, params, model)
+    if (!is.null(saved) && !is.finite(elbo[iter + 1])) {
+      reason <- "nonfinite"
+      break
+    }
     model <- check_convergence(data, params, model, elbo, iter)
 
     # Update convergence state for next iteration
@@ -119,11 +140,37 @@ susie_workhorse <- function(data, params) {
 
     if (model$converged) {
       if (!ter) break
+      reason <- "no_gain"
+      if (!is.null(saved)) {
+        if (elbo[iter + 1] <= saved$value + params$tol) break
+        if (!is.null(params$ter_check)) {
+          sets <- params$ter_check(model)
+          if (identical(sets, FALSE)) {
+            reason <- "reliability"
+            break
+          }
+          model$ter_sets <- sets
+        }
+        accepted <- accepted + 1L
+        saved <- NULL
+      }
       trial <- two_effect_regression(data, params, model)
       if (is.null(trial)) break
-      value <- get_objective(data, params, trial)
-      if (!is.finite(value) || value <= elbo[iter + 1] + params$tol) break
+      value <- ter_objective(data, params, trial)
+      if (!is.finite(value)) {
+        reason <- "nonfinite"
+        break
+      }
+      if (value <= elbo[iter + 1] + params$tol) break
 
+      if (!tryCatch(validate_prior(data, params, trial),
+                    susie_prior_error = function(e) FALSE)) {
+        reason <- "check_prior"
+        break
+      }
+      # Commit the proposal only after IBSS has converged again.
+      saved <- list(model = model, iter = iter, value = elbo[iter + 1])
+      reason <- "max_iter"
       model <- trial
       model$runtime <- list(prev_elbo = value, prev_alpha = model$alpha,
                             ter = model$runtime$ter, zero = model$runtime$zero,
@@ -140,6 +187,15 @@ susie_workhorse <- function(data, params) {
     model <- update_model_variance(scoring, params, model)
 
   }
+
+  if (!is.null(saved)) {
+    model <- saved$model
+    iter <- saved$iter
+    elbo[iter + 1] <- saved$value
+    if (params$track_fit) tracking <- tracking[seq_len(iter)]
+  }
+  if (ter) model$ter <- list(accepted = accepted,
+                            reason = if (model$converged) reason else "max_iter")
 
   # SuSiE-ash: final Mr.ASH pass on the sparse fit the loop ended with.
   if (isTRUE(params$unmappable_effects %in% c("ash", "ash_filter_archived")))
@@ -170,4 +226,9 @@ susie_workhorse <- function(data, params) {
   }
 
   return(model)
+}
+
+# Reject an infinite trial objective without masking unrelated errors.
+ter_objective <- function(data, params, model) {
+  tryCatch(get_objective(data, params, model), susie_elbo_error = function(e) -Inf)
 }

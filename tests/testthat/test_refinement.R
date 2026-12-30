@@ -626,3 +626,98 @@ test_that("TER checks the objective and design before searching", {
   expect_error(susie_trendfilter(y, L = 1, use_mad = FALSE, refine = "ter"),
                "explicit design")
 })
+
+test_that("TER rejects unstable restarts without discarding a valid fit", {
+  R <- diag(3)
+  R[1, 2] <- R[2, 1] <- 0.99999989183
+  fit <- function(B, refine) susie_rss(
+    z = c(.07, -.07, 8), R = R, n = 97173, L = 2, z_method = "score",
+    R_finite = B, convergence_method = "pip", refine = refine, track_fit = TRUE)
+  for (B in list(NULL, 500)) {
+    base <- fit(B, FALSE)
+    trial <- fit(B, "ter")
+    expect_equal(trial$ter, list(accepted = 0L, reason = "check_prior"))
+    trial$ter <- NULL
+    expect_identical(trial, base)
+  }
+})
+
+test_that("TER commits only after the new fit converges", {
+  R <- matrix(c(1, .6, .88, .6, 1, .88, .88, .88, 1), 3,
+              dimnames = list(letters[1:3], letters[1:3]))
+  run <- function(...) susie_rss(z = drop(R %*% c(12, 11, 0)), R = R,
+    n = 1e5, L = 1, z_method = "score", track_fit = TRUE, ...)
+  base <- run()
+  limited <- run(max_iter = base$niter, refine = "ter")
+  expect_identical(limited$ter$reason, "max_iter")
+  limited$ter <- NULL
+  expect_identical(limited, base)
+  fit <- run(R_finite = 2000, R_mismatch = "eb_mix", refine = "ter",
+             convergence_method = "pip")
+  expect_equal(fit$ter$accepted, 1)
+  expect_identical(names(fit$pip), letters[1:3])
+  expect_equal(sort(unlist(fit$sets$cs, use.names = FALSE)), 1:2)
+  expect_false(fit$R_finite_diagnostics$SER_fallback)
+
+  strict <- function(refine) run(R_finite = 2000, R_mismatch = "eb_mix",
+    refine = refine, convergence_method = "pip",
+    control = susie_rss_control(sensitivity_threshold = 5))
+  rejected <- strict("ter")
+  expect_equal(rejected$ter, list(accepted = 0L, reason = "reliability"))
+  rejected$ter <- NULL
+  expect_identical(rejected, strict(FALSE))
+
+  trimmed <- run(R_finite = 2000, refine = "ter", convergence_method = "pip",
+                 prior_tol = 0.0014)
+  expect_equal(trimmed$sets$cs_index, which(trimmed$V > 0))
+
+  R[3, 1:2] <- R[1:2, 3] <- .8944
+  fit <- run(R_finite = 2000, R_mismatch = "eb_mix", refine = "ter",
+             convergence_method = "pip", null_weight = .1)
+  expect_true(is.finite(fit$R_finite_diagnostics$Q_art))
+})
+
+test_that("rRSS completes greedy fitting before TER and keeps accepted updates", {
+  m <- matrix(c(1, .6, .88, .6, 1, .88, .88, .88, 1), 3)
+  fit <- susie_rss(z = drop(m %*% c(12, 11, 0)), R = m, n = 1e5, L = 2,
+    L_greedy = 1, R_finite = 2000, z_method = "score", convergence_method = "pip",
+    refine = "ter")
+  expect_equal(fit$ter$accepted, 1L)
+
+  R <- kronecker(diag(2), m)
+  run <- function(k) susie_rss(z = drop(R %*% c(12, 11, 0, 10, 9, 0)), R = R,
+    n = 1e5, L = 4, R_finite = 1e4, z_method = "score", convergence_method = "pip",
+    refine = "ter", max_iter = k, track_fit = TRUE)
+  first <- run(4)
+  expect_identical(first$ter, list(accepted = 1L, reason = "max_iter"))
+  expect_identical(run(5), first)
+  expect_equal(run(100)$ter$accepted, 2L)
+})
+
+test_that("rRSS uses the same projected objective for a sketch and its LD", {
+  set.seed(317)
+  X <- matrix(rnorm(60), 6, 10)
+  R <- cor(X)
+  z <- drop(R %*% rnorm(10))
+  build <- function(...) {
+    a <- susie_rss(z = z, n = 600, R_finite = 6, L = 1, init_only = TRUE,
+                   z_method = "score", convergence_method = "pip", ...)
+    f <- susie_workhorse(a$data, a$params)
+    f$mu[] <- .07
+    b <- rss_ter_design(a$data, f)
+    list(G = crossprod(b$X), h = b$Xty)
+  }
+  expect_equal(build(X = X), build(R = R), tolerance = 1e-8)
+})
+
+test_that("TER leaves panel weight estimation to the initial fit", {
+  R <- matrix(c(1, .6, .88, .6, 1, .88, .88, .88, 1), 3)
+  run <- function(refine) susie_rss(
+    z = drop(R %*% c(12, 11, 0)), R = list(R, diag(3)), n = 1e5,
+    z_method = "score", L = 1, R_finite = 5000, refine = refine,
+    convergence_method = "pip")
+  base <- run(FALSE)
+  fit <- run("ter")
+  expect_identical(fit$omega_weights, base$omega_weights)
+  expect_identical(fit$single_panel_fits, base$single_panel_fits)
+})

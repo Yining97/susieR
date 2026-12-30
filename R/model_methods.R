@@ -386,7 +386,8 @@ get_objective.default <- function(data, params, model) {
   }
 
   if (is.infinite(objective)) {
-    stop("get_objective() produced an infinite ELBO value")
+    stop(errorCondition("get_objective() produced an infinite ELBO value",
+                        class = "susie_elbo_error"))
   }
   return(objective)
 }

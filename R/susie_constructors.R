@@ -878,6 +878,9 @@ summary_stats_constructor <- function(z = NULL, R = NULL, X = NULL,
       })
     }
 
+    # Refine only the final fit with fixed panel weights.
+    if (identical(tolower(refine), "ter")) refine <- FALSE
+
     # Capture parent args BEFORE force_pip so sub-fits inherit the user's
     # original convergence_method (today's match.call-based recursion does
     # the same via the captured user call).
@@ -1081,8 +1084,7 @@ summary_stats_constructor <- function(z = NULL, R = NULL, X = NULL,
   if (R_mismatch != "none") {
     eigen_R_cache <- if (!is.null(R)) attr(R, "eigen") else NULL
     if (is.null(eigen_R_cache)) {
-      R_for_eigen <- if (!is.null(R)) R else crossprod(X)
-      eigen_R_cache <- eigen(R_for_eigen, symmetric = TRUE)
+      eigen_R_cache <- if (is.null(X)) eigen(R, symmetric = TRUE) else eigen_from_X(X, compact = TRUE)
     }
   }
 

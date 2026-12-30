@@ -308,17 +308,12 @@ form_X_meta <- function(X_list, omega) {
 # Zero-padded columns mark implicit null directions; use complementary
 # projection when their residual energy is needed.
 #' @keywords internal
-eigen_from_X <- function(X, p) {
+eigen_from_X <- function(X, p = ncol(X), compact = FALSE) {
   sv <- svd(X, nu = 0)
-  eigen_values <- pmax(sv$d^2, 0)
-  eigen_vectors <- sv$v
-  if (ncol(eigen_vectors) < p) {
-    eigen_vectors <- cbind(eigen_vectors,
-                           matrix(0, p, p - ncol(eigen_vectors)))
-    eigen_values <- c(eigen_values, rep(0, p - length(eigen_values)))
-  }
-  idx <- order(eigen_values, decreasing = TRUE)
-  list(values = eigen_values[idx], vectors = eigen_vectors[, idx])
+  # Q_art counts the null directions but only projects onto retained vectors.
+  if (!compact && length(sv$d) < p)
+    sv$v <- cbind(sv$v, matrix(0, p, p - length(sv$d)))
+  list(values = c(sv$d^2, numeric(p - length(sv$d))), vectors = sv$v)
 }
 
 # Precompute reduced-basis quantities for fast omega optimization.

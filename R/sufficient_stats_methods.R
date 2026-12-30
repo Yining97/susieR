@@ -75,11 +75,10 @@ validate_prior.ss <- function(data, params, model, ...) {
       data$zm <- max(abs(z[!is.nan(z)]))
     }
     if (any(model$V > 100 * (data$zm^2))) {
-      stop(
+      stop(errorCondition(paste0(
         "Estimated prior variance is unreasonably large.\n",
-        "This usually caused by mismatch between the summary statistics and the R matrix.\n",
-        "Please check the input."
-      )
+        "This is usually caused by mismatch between the summary statistics and the R matrix.\n",
+        "Please check the input."), class = "susie_prior_error"))
     }
   }
   return(validate_prior.default(data, params, model, ...))
