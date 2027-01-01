@@ -13,12 +13,10 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#", fig.width = 6.5,
                       fig.height = 3.4, fig.align = "center", dpi = 120)
 ```
 
-In Figure 4b of [Wang et al. (2020)](https://doi.org/10.1111/rssb.12388),
+In the change-point example in Figure 4b of [Wang et al. (2020)](https://doi.org/10.1111/rssb.12388),
 the mean rises by eight units and falls by the same amount two observations
-later. In that example SuSiE fitted a constant mean from the default
-initialization and recovered the signal when initialized at the true change
-points. Here we use two-effect refinement (TER) to recover the signal
-without supplying either location or effect size.
+later. We use two-effect refinement (TER) to estimate the locations and
+sizes of both changes.
 
 ## Two changes that are hard to detect one at a time
 
@@ -47,9 +45,7 @@ fit$sets$cs
 
 A step that fits the rise at observation 50 would also raise the fitted
 mean at observations 52 through 100. Since neither step alone fits well,
-iterative Bayesian stepwise selection (IBSS) reports no credible sets,
-leaving the [original refinement procedure](susie_refine.html) with no
-set to exclude.
+iterative Bayesian stepwise selection (IBSS) reports no credible sets.
 
 ## Fitting the two steps together
 
@@ -85,8 +81,8 @@ legend("topright", c("IBSS", "IBSS with TER"), col = c("#0072B2", "#D55E00"),
 
 ## How TER updates the pair
 
-A larger upward step requires a larger downward step to bring the mean
-back to baseline. Variational two-effect regression captures this
-dependence in a joint posterior for the step sizes. As IBSS revisits
-each location, it uses both the estimated size of the other step and
-the uncertainty in that estimate. Each change has its own credible set.
+A larger rise requires a larger fall to restore the baseline. At the
+selected locations, TER starts with the joint least squares estimates
+of the step sizes and their posterior covariance. Variational two-effect
+regression then uses the estimated size and uncertainty of each step
+to update the location of the other. Each step has its own credible set.

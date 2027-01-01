@@ -268,10 +268,9 @@ recommended value.}
 
 \item{refine}{After IBSS converges, use \code{TRUE} for iterative
 refinement (see details) or \code{"ter"} for two-effect refinement (TER).
-In the default Gaussian model, TER updates two effects jointly using
-a structured variational approximation that allows posterior correlation
-between their sizes. TER accepts a converged fit if the ELBO increases
-by more than \code{tol}.}
+In the default Gaussian model, variational two-effect regression
+updates both locations and models posterior dependence between effect
+sizes. TER accepts a converged fit if the ELBO gain exceeds \code{tol}.}
 
 \item{R_finite}{Controls variance inflation to account
 for estimating the R matrix from a finite reference panel. Accepts four

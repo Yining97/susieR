@@ -71,7 +71,6 @@ ter_row_cost <- function(model, rows, d, s) {
   kl + drop(second) / (2 * s)
 }
 
-# Start the paired update at the joint least-squares solution.
 propose_ter_refinement <- function(data, params, model) {
   stats <- compute_ter_statistics(data, model)
   design <- stats$design
@@ -97,7 +96,7 @@ propose_ter_refinement <- function(data, params, model) {
                2, attr(data$X, "scaled:scale"), "/")
   } else F <- compute_BR(data, B)
 
-  # Rank the starts by the independent-row score. Check the joint ELBO afterwards.
+  # Rank proposals by their estimated ELBO gains.
   cost <- ter_row_cost(model, rows, design$d, s)
   gram <- tcrossprod(B, F)
   term <- (drop(B %*% r) + diag(gram)) / s - cost
@@ -108,21 +107,21 @@ propose_ter_refinement <- function(data, params, model) {
   selected <- c(q$a, q$b)
   rows <- rows[selected]
   margin <- if (params$pair_updates) pair_margin(data, model, rows, cost[selected]) else 0
-  b <- rows[2]
-  model$pair <- NULL
   if (params$estimate_prior_variance) {
     V <- expand_scaled_prior_variance(params$scaled_prior_variance,
                                       get_var_y(data), length(model$V))
     model$V[rows] <- V[rows]
   }
-  # The first update removes row a, so only b needs its starting coefficient.
+  # The first row conditions on its partner's joint least-squares estimate.
+  b <- rows[2]
+  sites <- seq_along(lp)
+  model$pair <- NULL
   model <- compute_residuals(data, params, model, b)
-  model$alpha[b, ] <- 0
-  model$alpha[b, q$j] <- 1
+  model$alpha[b, ] <- sites == q$j
   model$mu[b, q$j] <- q$beta
   model <- update_fitted_values(data, params, model, b)
   if (params$pair_updates && all(model$V[rows] > 0)) {
-    model$pair <- initialize_pair(data, model, rows, q$i)
+    model$pair <- initialize_pair(data, model, rows, sites == q$i)
     if (is.null(model$pair)) return(list(trial = NULL, margin = margin))
   }
   for (l in rows) model <- single_effect_update(data, params, model, l)
@@ -154,31 +153,28 @@ set_effect_scale <- function(model, l, u, mu2 = model$mu[l, ]^2 + u^2) {
   model
 }
 
-initialize_pair <- function(data, model, rows, i = NULL) {
-  a <- rows[1]
+initialize_pair <- function(data, model, rows, alpha_a = model$alpha[rows[1], ]) {
   b <- rows[2]
   s <- model$sigma2
   sd <- function(l) sqrt(1 / (1 / model$V[l] + model$predictor_weights / s))
   ub <- sd(b) * ifelse(model$mu[b, ] < 0, -1, 1)
   g <- pair_product(data, model$alpha[b, ] * ub)
-  ua <- sd(a) * ifelse(g > 0, -1, 1)
-  r <- if (is.null(i)) -sum(model$alpha[a, ] * ua * g) / s else -ua[i] * g[i] / s
+  ua <- sd(rows[1]) * ifelse(g > 0, -1, 1)
+  r <- -sum(alpha_a * ua * g) / s
   if (!is.finite(r) || r >= 1) return(NULL)
   u <- rbind(ua, ub) / sqrt(1 - r^2)
   list(rows = rows, u = u, rho = r, cross = -s * r^2 / (1 - r^2))
 }
 
-# Give the incumbent the same chance to couple the proposed rows.
-# At fixed means only the row costs and the old and new pair corrections change.
+# ELBO gain from pairing the current rows at their fitted means and locations.
 pair_margin <- function(data, model, rows, cost) {
   if (any(model$V[rows] <= 0) || anyNA(model$KL[rows])) return(0)
   s <- model$sigma2
   correction <- function(p) if (is.null(p)) 0 else pair_entropy(p$rho) - p$cross / s
   pair <- initialize_pair(data, model, rows)
   if (is.null(pair)) return(Inf)
-  alt <- model
-  for (k in 1:2) alt <- set_effect_scale(alt, rows[k], pair$u[k, ])
-  change <- sum(cost - ter_row_cost(alt, rows, model$predictor_weights, s))
+  for (k in 1:2) model <- set_effect_scale(model, rows[k], pair$u[k, ])
+  change <- sum(cost - ter_row_cost(model, rows, model$predictor_weights, s))
   max(0, change + correction(pair) - correction(model$pair))
 }
 
@@ -197,7 +193,7 @@ paired_effect_regression <- function(data, params, model, l) {
   x <- p$rho * abs(t) * sd
   f <- (sqrt(x^2 + 4) + x) / 2
   u <- ifelse(t > 0, -1, 1) * sd * f
-  # Report the conditional SER Bayes factor. Only position weights use the coupling.
+  # Report conditional Bayes factors and adjust location probabilities for dependence.
   lbf <- (log(w / V) + score * mu) / 2
   lp <- log(model$pi) + lbf
   post <- compute_posterior_weights(lp + x * f / 2 + log(f))

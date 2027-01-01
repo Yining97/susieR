@@ -523,7 +523,7 @@ test_that("TER initializes the covariance at the two selected positions", {
   m <- x$model
   m$alpha[2, ] <- c(1, 0, 0)
   m$V <- c(.2, .5)
-  pair <- initialize_pair(x$data, m, 1:2, i = 3)
+  pair <- initialize_pair(x$data, m, 1:2, alpha_a = c(0, 0, 1))
   u <- c(pair$u[1, 3], pair$u[2, 1])
   G <- x$data$XtX[c(3, 1), c(3, 1)]
   S <- solve(G / m$sigma2 + diag(1 / m$V))
