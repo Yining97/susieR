@@ -744,3 +744,55 @@ test_that("TER leaves panel weight estimation to the initial fit", {
   expect_identical(fit$omega_weights, base$omega_weights)
   expect_identical(fit$single_panel_fits, base$single_panel_fits)
 })
+
+test_that("TER uses the projected covariance of the normalized reference and population error", {
+  C <- matrix(c(1, .6, .88, .6, 1, .88, .88, .88, 1), 3)
+  z <- c(5.5, 3, 2)
+  B <- 80
+  a <- susie_rss(z = z, R = C, n = 501, L = 1, R_finite = B,
+                 R_mismatch = "eb_mix", z_method = "score",
+                 convergence_method = "pip", init_only = TRUE)
+  f <- susie_workhorse(a$data, a$params)
+  f$sigma2 <- 0.8
+  f$mu[] <- 0.1
+  m <- sqrt(500) * get_total_effect(f)
+  eta <- drop(C %*% m)
+  H <- sum(m * eta) * C + tcrossprod(eta)
+  # Direct delta method for the sample correlation, before whitening.
+  A <- diag(eta) + C %*% diag(m)
+  D <- C %*% diag(eta) %*% t(A)
+  finite <- (H - D - t(D) + A %*% (C^2) %*% t(A) / 2) / (B - 1)
+  for (lambda in c(0, .03)) {
+    f$R_finite_diagnostics$lambda_bias <- lambda
+    w <- compute_mixture_gate(sqrt(500) * (z - eta), eta^2, B, lambda,
+                              f$sigma2, a$data, a$data$z_marginal, a$data$eb_mix_z_ref)
+    if (lambda > 0) expect_gt(diff(range(w)), .01)
+    delta <- finite + lambda * H * tcrossprod(sqrt(w))
+    P <- solve(C + delta / f$sigma2)
+    b <- rss_ter_design(a$data, f)
+    expect_equal(crossprod(b$X) / 500, C %*% P %*% C)
+    expect_equal(b$Xty / sqrt(500), drop(C %*% P %*% z))
+  }
+})
+
+test_that("TER with unit mixture weights reduces to the regional correction", {
+  C <- matrix(c(1, .6, .88, .6, 1, .88, .88, .88, 1), 3)
+  z <- 14 * C[, 1]
+  for (B in list(NULL, 80)) {
+    a <- susie_rss(z = z, R = C, n = 501, L = 1, R_finite = B,
+                   R_mismatch = "eb_mix", z_method = "score",
+                   convergence_method = "pip", init_only = TRUE)
+    f <- susie_workhorse(a$data, a$params)
+    f$R_finite_diagnostics$lambda_bias <- .03
+    m <- sqrt(500) * get_total_effect(f)
+    eta <- drop(C %*% m)
+    w <- compute_mixture_gate(sqrt(500) * (z - eta), eta^2, a$data$R_finite_B,
+                              .03, f$sigma2, a$data, a$data$z_marginal, a$data$eb_mix_z_ref)
+    expect_true(all(w == 1))
+    b <- rss_ter_design(a$data, f)
+    a$data$R_mismatch <- "eb"
+    g <- rss_ter_design(a$data, f)
+    expect_equal(crossprod(b$X), crossprod(g$X))
+    expect_equal(b$Xty, g$Xty)
+  }
+})

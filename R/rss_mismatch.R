@@ -841,6 +841,10 @@ rss_ter_design <- function(data, fit) {
   if (mixed) {
     w <- compute_mixture_gate(data$Xty - s * eta, eta^2, B, lambda,
                               fit$sigma2, data, data$z_marginal, data$eb_mix_z_ref)
+    # Unit weights give the unweighted covariance exactly.
+    mixed <- any(w != 1)
+  }
+  if (mixed) {
     W <- tcrossprod(sweep(F, 2, sqrt(w), "*"), X)
     H <- v * tcrossprod(W) + tcrossprod(W %*% g)
   }
