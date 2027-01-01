@@ -78,11 +78,3 @@ lines(predict(fit_ter), type = "s", col = "#D55E00", lwd = 2)
 legend("topright", c("IBSS", "IBSS with TER"), col = c("#0072B2", "#D55E00"),
        lwd = 2, lty = c(2, 1), bty = "n")
 ```
-
-## How TER updates the pair
-
-A larger rise requires a larger fall to restore the baseline. At the
-selected locations, TER starts with the joint least squares estimates
-of the step sizes and their posterior covariance. Variational two-effect
-regression then uses the estimated size and uncertainty of each step
-to update the location of the other. Each step has its own credible set.
