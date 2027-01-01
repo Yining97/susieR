@@ -134,7 +134,7 @@ ser_loglik <- function(data, params, model, V, ser_stats, l = NULL, ...) {
   }
 
   ser_res <- apply_ser_lbf(model, lbf, ser_stats$shat2, l,
-                           exact_prior = params$use_NIG)
+                           exact_prior = params$use_NIG || isTRUE(params$pair_updates))
 
   if (is.null(l)) return(ser_res$lbf_model)
   model <- ser_res$model
@@ -422,6 +422,9 @@ optimize_scalar_prior_variance <- function(V_init, estimate_prior_method,
   V
 }
 
+# Decrease in KL at fixed posterior for an EM variance ratio d = Vnew / V.
+em_kl_gain <- function(d) (d - 1 - log(d)) / 2
+
 #' Default scalar-V prior-variance optimization
 #'
 #' Backbone implementation of `optimize_prior_variance`. Handles the
@@ -463,6 +466,8 @@ optimize_prior_variance.default <- function(data, params, model, ser_stats,
     V <- optimize_nig_variance(score, V_init, model$predictor_weights, model$pi)
   } else if (method == "EM") {
     V <- em_update_prior_variance(data, params, model, alpha, moments, V_init)
+    if (isTRUE(params$pair_updates) && V > 0 && V_init > 0)
+      model$KL[l] <- model$KL[l] - em_kl_gain(V / V_init)
   } else {
     V <- optimize_scalar_prior_variance(
       V_init = V_init, estimate_prior_method = method,
@@ -519,8 +524,10 @@ single_effect_update <- function(data, params, model, l, update_fit = TRUE) {
   # Compute Residuals
   model <- compute_residuals(data, params, model, l)
 
-  # Run Single Effect Regression
-  model <- single_effect_regression(data, params, model, l)
+  model <- if (!is.null(model$pair) && l %in% model$pair$rows)
+    paired_effect_regression(data, params, model, l)
+  else
+    single_effect_regression(data, params, model, l)
 
   if (update_fit) model <- update_fitted_values(data, params, model, l)
   model

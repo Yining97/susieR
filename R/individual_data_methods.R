@@ -170,7 +170,8 @@ get_ER2.individual <- function(data, model) {
   sw <- get_slot_weights(model)
   per_slot_Eb2 <- as.vector(postb2 %*% model$predictor_weights)  # L-vector
   per_slot_Xb2 <- rowSums(Xr_L^2)                                # L-vector
-  return(sum((y_adj - model$Xr)^2) + sum(sw * per_slot_Eb2 - sw^2 * per_slot_Xb2))
+  return(sum((y_adj - model$Xr)^2) + sum(sw * per_slot_Eb2 - sw^2 * per_slot_Xb2) +
+           2 * sum(model$pair$cross))
 }
 
 # Expected log-likelihood

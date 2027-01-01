@@ -36,9 +36,13 @@ record_R_bf_attenuation <- function(model, ser_stats, lbf_adjusted = NULL, V, l)
   if (is.null(l) || is.null(model$shat2_inflation))
     return(model)
   infl <- model$shat2_inflation
-  if (length(infl) != length(ser_stats$shat2) ||
-      !any(is.finite(infl) & infl > 1))
+  if (length(infl) != length(ser_stats$shat2))
     return(model)
+  if (!any(is.finite(infl) & infl > 1)) {
+    if (!is.null(model$R_bf_attenuation))
+      model$R_bf_attenuation[l, ] <- 0
+    return(model)
+  }
 
   if (is.null(lbf_adjusted))
     lbf_adjusted <- gaussian_ser_lbf(ser_stats$betahat, ser_stats$shat2, V)
@@ -72,42 +76,31 @@ summarize_R_bf_attenuation <- function(model, threshold = 30) {
     out
   }
 
-  variant_max <- apply(D, 2, function(x) {
-    if (all(is.na(x))) NA_real_ else max(x, na.rm = TRUE)
-  })
-  variant_component <- apply(D, 2, function(x) {
-    if (all(is.na(x))) NA_integer_ else which.max(replace(x, is.na(x), -Inf))
-  })
+  variant_component <- max.col(t(replace(D, is.na(D), -Inf)), ties.method = "first")
+  variant_max <- D[cbind(variant_component, seq_len(ncol(D)))]
+  variant_component[is.na(variant_max)] <- NA_integer_
+  names(variant_component) <- names(variant_max) <- colnames(D)
 
-  cs_max <- cs_weighted <- numeric(0)
-  cs_top_variable <- integer(0)
-  cs_top_attenuation <- numeric(0)
-  cs_label <- character(0)
-  if (!is.null(model$sets$cs) && length(model$sets$cs) > 0) {
-    cs_index <- model$sets$cs_index
-    if (is.null(cs_index))
-      cs_index <- as.integer(sub("^L", "", names(model$sets$cs)))
-    cs_max <- cs_weighted <- cs_top_attenuation <-
-      rep(NA_real_, length(model$sets$cs))
-    cs_top_variable <- rep(NA_integer_, length(model$sets$cs))
-    for (i in seq_along(model$sets$cs)) {
-      l <- cs_index[i]
-      vars <- model$sets$cs[[i]]
-      if (!is.na(l) && l >= 1 && l <= nrow(D) && length(vars) > 0) {
-        vals <- D[l, vars]
-        cs_max[i] <- if (all(is.na(vals))) NA_real_ else max(vals, na.rm = TRUE)
-        cs_weighted[i] <- sum(model$alpha[l, vars] * vals, na.rm = TRUE)
-        if (any(is.finite(vals))) {
-          j <- which.max(replace(vals, !is.finite(vals), -Inf))
-          cs_top_variable[i] <- vars[j]
-          cs_top_attenuation[i] <- vals[j]
-        }
-      }
+  cs <- model$sets$cs
+  cs_index <- model$sets$cs_index
+  if (is.null(cs_index)) cs_index <- as.integer(sub("^L", "", names(cs)))
+  cs_max <- cs_weighted <- rep(NA_real_, length(cs))
+  cs_top_variable <- rep(NA_integer_, length(cs))
+  for (i in seq_along(cs)) {
+    l <- cs_index[i]
+    vars <- cs[[i]]
+    if (is.na(l) || l < 1L || l > nrow(D) || !length(vars)) next
+    vals <- D[l, vars]
+    cs_weighted[i] <- sum(model$alpha[l, vars] * vals, na.rm = TRUE)
+    j <- which.max(vals)
+    if (length(j)) {
+      cs_top_variable[i] <- vars[j]
+      cs_max[i] <- vals[j]
     }
-    cs_label <- label_atten(cs_max)
-    names(cs_max) <- names(cs_weighted) <- names(cs_label) <-
-      names(cs_top_variable) <- names(cs_top_attenuation) <- names(model$sets$cs)
   }
+  cs_label <- label_atten(cs_max)
+  names(cs_max) <- names(cs_weighted) <- names(cs_label) <-
+    names(cs_top_variable) <- names(cs)
 
   flag <- any(is.finite(cs_max) & cs_max >= threshold)
 
@@ -120,7 +113,7 @@ summarize_R_bf_attenuation <- function(model, threshold = 30) {
     cs_weighted = cs_weighted,
     cs_label = cs_label,
     cs_top_variable = cs_top_variable,
-    cs_top_attenuation = cs_top_attenuation,
+    cs_top_attenuation = cs_max,
     threshold = threshold
   )
   d$R_sensitivity_flag <- flag
@@ -332,9 +325,17 @@ estimate_lambda_bias <- function(r, s, sigma2, R_finite_B, method,
 # PER-VARIABLE INFLATION
 # =============================================================================
 
+# D^2 = diag(X'X) converts cross-products to LD score coordinates.
+rss_score_d2 <- function(data) {
+  d <- attr(if (is.null(data$X)) data$XtX else data$X, "d", exact = TRUE)
+  if (is.null(d)) return(if (is.null(data$nm1)) data$n - 1 else data$nm1)
+  d[d == 0] <- 1
+  d
+}
+
 # SS-path per-variable inflation factor tau_j^2 / sigma2 with
 #   tau_j^2 = sigma2 + (1/R_finite_B + lambda_bias) * (eta_j^2 + v_g),
-#   eta_j^2 = XtXr_without_l[j]^2 / (n-1)   (z-score scale)
+#   eta_j^2 = XtXr_without_l[j]^2 / XtX[j,j]
 #   v_g     = sum(b_minus_l * XtXr_without_l).
 # Reads the region-level scalar lambda_bias from model (set once per
 # iteration by fit_R_mismatch) and applies it to the slot-specific xi_l.
@@ -348,7 +349,7 @@ compute_shat2_inflation <- function(data, model, XtXr_without_l, b_minus_l, r) {
     return(NULL)
   }
   v_g     <- max(sum(b_minus_l * XtXr_without_l), 0)
-  eta2    <- XtXr_without_l^2 / (data$n - 1)
+  eta2    <- XtXr_without_l^2 / rss_score_d2(data)
   s <- eta2 + v_g
   lambda_bias <- if (is.null(model$lambda_bias)) 0 else model$lambda_bias
   R_mismatch <- if (!is.null(data$R_mismatch)) data$R_mismatch else "eb"
@@ -411,18 +412,16 @@ estimate_eb_mix_vsig <- function(r_z, tau_det2, pi_signal = 0.5) {
   if (length(rz) < 2)
     return(max(c(1, tau0, rz^2), na.rm = TRUE))
 
-  q99 <- as.numeric(quantile(rz^2, 0.99, na.rm = TRUE))
-  scale_v <- max(c(1, q99, max(tau0, na.rm = TRUE),
-                   max(rz^2, na.rm = TRUE)), na.rm = TRUE)
-  lower_v <- max(.Machine$double.eps, min(tau0, na.rm = TRUE) * 0.01)
-  upper_v <- max(c(1, 10 * scale_v, 100 * max(rz^2, na.rm = TRUE),
-                   100 * max(tau0, na.rm = TRUE)), na.rm = TRUE)
+  vmax <- max(tau0, rz^2)
+  scale_v <- max(1, vmax)
+  lower_v <- max(.Machine$double.eps, min(tau0) * 0.01)
+  upper_v <- max(10, 100 * vmax)
   if (!is.finite(lower_v) || !is.finite(upper_v) || lower_v >= upper_v)
     return(scale_v)
 
+  log0 <- log1p(-pi_signal) + dnorm(rz, 0, sqrt(tau0), log = TRUE)
   nll <- function(logV) {
     V <- exp(logV)
-    log0 <- log1p(-pi_signal) + dnorm(rz, 0, sqrt(tau0), log = TRUE)
     log1 <- log(pi_signal) + dnorm(rz, 0, sqrt(V), log = TRUE)
     m <- pmax(log0, log1)
     -sum(m + log(exp(log0 - m) + exp(log1 - m)))
@@ -435,7 +434,7 @@ estimate_eb_mix_vsig <- function(r_z, tau_det2, pi_signal = 0.5) {
 }
 
 # Per-variant mismatch-vs-signal posterior for R_mismatch = "eb_mix".
-# Two-component mixture on the z-scale SER residual r_z = r / sqrt(n-1):
+# Two-component mixture on the score residual r_z = inv(D) r:
 #   mismatch ~ N(0, tau_det2_j),  signal ~ N(0, V_sig)   [wide]
 #   tau_det2_j = sigma2 + (1/B + lambda) * eta_j^2   [eta-only: drops v_g, preserves new signals]
 # Prior odds are determined by the region-level marginal BF ratio.
@@ -450,12 +449,13 @@ compute_mixture_gate <- function(r, eta2, R_finite_B, lambda_bias, sigma2, data,
   nm1 <- if (!is.null(data$nm1)) data$nm1 else (data$n - 1)
   if (!is.finite(nm1) || nm1 <= 0) return(rep(1, length(eta2)))
   # A single-panel reference excludes the extra column for null_weight.
-  if (isTRUE(data$R_finite_diagnostics$p + 1L == length(eta2))) {
+  r_z <- r / sqrt(rss_score_d2(data))
+  has_null <- isTRUE(data$R_finite_diagnostics$p + 1L == length(eta2))
+  if (has_null) {
     j <- seq_len(data$R_finite_diagnostics$p)
-    return(c(compute_mixture_gate(r[j], eta2[j], R_finite_B, lambda_bias,
-                                  sigma2, data, z_marginal, z_ref), 0))
+    r_z <- r_z[j]
+    eta2 <- eta2[j]
   }
-  r_z <- r / sqrt(nm1)
   tau_det2 <- pmax(sigma2 + (1 / R_finite_B + lambda_bias) * eta2,
                    .Machine$double.eps)
   if (!is.null(z_marginal) && length(z_marginal) == length(eta2)) {
@@ -470,7 +470,7 @@ compute_mixture_gate <- function(r, eta2, R_finite_B, lambda_bias, sigma2, data,
          dnorm(r_z, 0, sqrt(V_sig), log = TRUE)
   w <- plogis(log_prior_odds + llr)
   w[!is.finite(w)] <- 1
-  w
+  if (has_null) c(w, 0) else w
 }
 
 # =============================================================================
@@ -481,10 +481,6 @@ compute_mixture_gate <- function(r, eta2, R_finite_B, lambda_bias, sigma2, data,
 # Sets model$shat2_inflation to the per-variant inflation vector.
 #' @keywords internal
 apply_inflation_state <- function(model, infl_state) {
-  if (is.null(infl_state)) {
-    model$shat2_inflation <- NULL
-    return(model)
-  }
   model$shat2_inflation <- infl_state$infl
   model
 }
@@ -497,9 +493,9 @@ apply_inflation_state <- function(model, infl_state) {
 #'
 #' Math (see archive/ld_mismatch_generativemodel.tex):
 #'   beta_bar    = colSums(slot_weight * alpha * mu)        (full posterior mean, betahat scale)
-#'   XtXr_full   = X'X * beta_bar = (n-1) * R * beta_bar
-#'   r_fit       = (data$Xty - XtXr_full) / sqrt(n-1)       (z-scale fitted residual)
-#'   eta_fit_j^2 = XtXr_full[j]^2 / (n-1)                   (z-scale per-variant signal)
+#'   XtXr_full   = X'X * beta_bar = D R D * beta_bar
+#'   r_fit       = inv(D) * (data$Xty - XtXr_full)
+#'   eta_fit_j^2 = XtXr_full[j]^2 / XtX[j,j]
 #'   v_g_fit     = sum(beta_bar * XtXr_full)                (= beta_bar_z' R beta_bar_z)
 #'   xi_fit_j    = eta_fit_j^2 + v_g_fit
 #' Estimate lambda_bias on the working likelihood
@@ -521,18 +517,17 @@ compute_R_mismatch_state <- function(data, params, model, phase = "sweep") {
     return(model)
   if (!inherits(data, c("ss", "ss_mixture"))) return(model)
 
-  sw <- if (!is.null(model$slot_weights)) model$slot_weights else
-          rep(1, nrow(model$alpha))
-  b_full    <- colSums(sw * model$alpha * model$mu)
+  b_full <- get_sparse_effect(model)
   XtXr_full <- if (!is.null(model$XtXr))
                  model$XtXr
                else compute_Rv(data, b_full)
   nm1 <- if (!is.null(data$nm1)) data$nm1 else (data$n - 1)
   if (!is.finite(nm1) || nm1 <= 0) return(model)
 
-  r_fit_z  <- (data$Xty - XtXr_full) / sqrt(nm1)
+  d2 <- rss_score_d2(data)
+  r_fit_z  <- (data$Xty - XtXr_full) / sqrt(d2)
   v_g_full <- max(sum(b_full * XtXr_full), 0)
-  s_full   <- XtXr_full^2 / nm1 + v_g_full
+  s_full   <- XtXr_full^2 / d2 + v_g_full
   # The synthetic null column contributes no reference information.
   if (isTRUE(model$null_index > 0)) s_full[model$null_index] <- 0
 
@@ -641,21 +636,18 @@ compute_ser_ld_coherence <- function(data, model, alpha) {
     return(1)
   alpha <- alpha[keep]
   alpha <- alpha / sum(alpha)
-  nm1 <- if (!is.null(data$nm1)) data$nm1 else (data$n - 1)
   R <- if (inherits(data, "ss_mixture") && !is.null(data$panel_R)) {
          omega <- get_mixture_omega(data, model)
          Reduce("+", Map(function(w, Rk) {
            w * Rk[keep, keep, drop = FALSE]
          }, omega, data$panel_R))
-       } else if (!is.null(data$XtX)) {
-         data$XtX[keep, keep, drop = FALSE] / nm1
-       } else if (!is.null(data$X)) {
-         crossprod(data$X[, keep, drop = FALSE]) / nm1
        } else {
-         NULL
+         if (is.null(data$XtX) && is.null(data$X)) return(1)
+         s <- sqrt(rep_len(rss_score_d2(data), length(keep))[keep])
+         G <- if (is.null(data$XtX)) crossprod(data$X[, keep, drop = FALSE]) else
+           data$XtX[keep, keep, drop = FALSE]
+         t(G / s) / s
        }
-  if (is.null(R))
-    return(1)
   # Hadamard squared LD, not the spectral matrix square used by Q_art.
   pmin(1, pmax(0, as.numeric(crossprod(alpha, (R * R) %*% alpha))))
 }
@@ -705,25 +697,16 @@ get_R_mismatch_eigen <- function(data, model) {
     return(data$eigen_R)
   if (inherits(data, "ss_mixture")) {
     omega <- get_mixture_omega(data, model)
-    if (!is.null(omega) && !is.null(data$omega_cache)) {
-      eig <- eigen_from_reduced(data$omega_cache, omega, data$K, data$p)
-      eig$values <- pmax(eig$values, 0)
-      return(eig)
-    }
+    if (!is.null(omega) && !is.null(data$omega_cache))
+      return(eigen_from_reduced(data$omega_cache, omega, data$K, data$p))
     if (!is.null(omega) && !is.null(data$panel_R)) {
-      R_mix <- Reduce("+", Map(function(w, R) w * R, omega, data$panel_R))
-      R_mix <- 0.5 * (R_mix + t(R_mix))
-      eig <- eigen(R_mix, symmetric = TRUE)
-      eig$values <- pmax(eig$values, 0)
-      return(eig)
-    }
-    if (!is.null(data$X)) {
-      R_init <- crossprod(data$X) / data$nm1
-      R_init <- 0.5 * (R_init + t(R_init))
-      eig <- eigen(R_init, symmetric = TRUE)
-      eig$values <- pmax(eig$values, 0)
-      return(eig)
-    }
+      R <- Reduce("+", Map(function(w, R) w * R, omega, data$panel_R))
+    } else if (!is.null(data$X)) {
+      R <- crossprod(data$X) / data$nm1
+    } else return(data$eigen_R)
+    eig <- eigen(0.5 * (R + t(R)), symmetric = TRUE)
+    eig$values <- pmax(eig$values, 0)
+    return(eig)
   }
   data$eigen_R
 }
@@ -803,8 +786,7 @@ compute_Q_art <- function(eigen_R, r_fit, eig_delta_rel = 1e-3,
 rss_ter_design <- function(data, fit) {
   B <- data$R_finite_B
   if (B <= 1) stop("TER requires more than one reference observation.")
-  s <- sqrt(attr(if (is.null(data$X)) data$XtX else data$X, "d"))
-  s[s == 0] <- 1
+  s <- sqrt(rss_score_d2(data))
   e <- data$eigen_R
   if (is.null(e) || length(e$values) != data$p) {
     e <- if (is.null(data$X)) eigen(t(data$XtX / s) / s, symmetric = TRUE) else
@@ -882,7 +864,7 @@ rss_ter_check <- function(data, params, model, diagnostics) {
   model$XtXr <- compute_Rv(data, get_total_effect(model))
   if (!is.null(data$eigen_R))
     model <- update_R_artifact(data, params, model,
-                               (data$Xty - model$XtXr) / sqrt(data$n - 1))
+                               (data$Xty - model$XtXr) / sqrt(rss_score_d2(data)))
   model$sets <- get_cs(data, params, model)
   model$R_finite_diagnostics <- diagnostics
   model$predictor_weights <- attr(if (is.null(data$X)) data$XtX else data$X, "d")

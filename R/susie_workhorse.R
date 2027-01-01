@@ -26,6 +26,14 @@ susie_workhorse <- function(data, params) {
       !is.null(params$residual_variance))
     data$lambda_design <- rss_lambda_design(data, list(sigma2 = unname(params$residual_variance)))
 
+  # Decide before recursive fits reset L_greedy. Pair updates use the Gaussian ELBO.
+  if (ter && is.null(params$pair_updates))
+    params$pair_updates <- params$estimate_prior_method == "EM" &&
+      params$convergence_method == "elbo" &&
+      params$check_null_threshold == 0 && is.null(params$L_greedy) &&
+      inherits(data, c("individual", "ss")) && !inherits(data, "ss_mixture") &&
+      is.null(params$ter_check)
+
   # Greedy-L outer loop. Saturation detected when any one slot's
   # lbf falls below greedy_lbf_cutoff (slot-invariant, single-round verdict).
   # Warm-start across rounds via params$model_init.
@@ -78,6 +86,7 @@ susie_workhorse <- function(data, params) {
 
   # Initialize model object
   model <- ibss_initialize(data, params)
+  if (isTRUE(params$pair_updates)) model$pair <- params$model_init$pair
 
   # Initialize ELBO & tracking
   elbo     <- rep(as.numeric(NA), params$max_iter + 1)
@@ -155,14 +164,15 @@ susie_workhorse <- function(data, params) {
         accepted <- accepted + 1L
         saved <- NULL
       }
-      trial <- two_effect_regression(data, params, model)
-      if (is.null(trial)) break
+      proposal <- propose_ter_refinement(data, params, model)
+      if (is.null(proposal)) break
+      trial <- proposal$trial
       value <- ter_objective(data, params, trial)
       if (!is.finite(value)) {
         reason <- "nonfinite"
         break
       }
-      if (value <= elbo[iter + 1] + params$tol) break
+      if (value <= elbo[iter + 1] + proposal$margin + params$tol) break
 
       if (!tryCatch(validate_prior(data, params, trial),
                     susie_prior_error = function(e) FALSE)) {

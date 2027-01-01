@@ -376,6 +376,7 @@ get_objective.default <- function(data, params, model) {
     # leave KL[l] = NA on null-effect rows (mfsusieR, mvsusieR) do
     # not need to override get_objective just to skip NAs.
     objective <- Eloglik(data, model) - sum(model$KL, na.rm = TRUE)
+    if (!is.null(model$pair)) objective <- objective + pair_entropy(model$pair$rho)
   }
 
   # Add slot prior ELBO terms when c_hat is active.
@@ -406,7 +407,12 @@ trim_null_effects <- function(data, params, model) {
 #' @keywords internal
 trim_null_effects.default <- function(data, params, model) {
   null_idx <- which(model$V < params$prior_tol)
-  if (length(null_idx) == 0) return(model)
+  clear_effects(params, model, null_idx)
+}
+
+clear_effects <- function(params, model, null_idx) {
+  if (!length(null_idx)) return(model)
+  if (any(model$pair$rows %in% null_idx)) model$pair <- NULL
 
   model$V[null_idx] <- 0
   model$alpha[null_idx, ] <- rep(model$pi, each = length(null_idx))

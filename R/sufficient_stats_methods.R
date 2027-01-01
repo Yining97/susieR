@@ -192,7 +192,8 @@ get_ER2.ss <- function(data, model) {
   per_slot_Eb2 <- as.vector(postb2 %*% model$predictor_weights)   # diag(X'X)' (alpha*mu2)_l
 
   return(data$yty - 2 * sum(betabar * data$Xty) + sum(betabar * compute_Rv(data, betabar)) -
-           sum(sw^2 * per_slot_XB2) + sum(sw * per_slot_Eb2))
+           sum(sw^2 * per_slot_XB2) + sum(sw * per_slot_Eb2) +
+           2 * sum(model$pair$cross))
 }
 
 # Expected log-likelihood for the sufficient-stats path.  Without inflation,

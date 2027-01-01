@@ -1,3 +1,5 @@
+# TER proposal ----
+
 # Each method supplies the quadratic form and residual score for the pair search.
 compute_ter_statistics <- function(data, model) UseMethod("compute_ter_statistics")
 
@@ -42,8 +44,7 @@ ter_sparse <- function(X) {
 
 ter_inputs <- function(G, r, s, design = NULL, X = NULL, center = NULL, key = NULL) {
   # G is lazy: only materialize a new matrix when its inputs change.
-  if (!identical(key, design$key, num.eq = FALSE)) design <- NULL
-  if (is.null(design)) {
+  if (is.null(design) || !identical(key, design$key, num.eq = FALSE)) {
     if (is.null(X)) {
       G <- as.matrix(G)
       if (is.integer(G)) storage.mode(G) <- "double"
@@ -58,14 +59,20 @@ ter_inputs <- function(G, r, s, design = NULL, X = NULL, center = NULL, key = NU
     }
     design$center <- as.numeric(center)
     design$scale <- sqrt(ifelse(d > 0, d, 1))
-    design$norm <- design$scale
-    if (length(center)) design$norm <- design$scale * attr(X, "scaled:scale")
+    design$norm <- if (length(center)) design$scale * attr(X, "scaled:scale") else design$scale
   }
   list(design = design, r = as.vector(r), s = s)
 }
 
+ter_row_cost <- function(model, rows, d, s) {
+  second <- (model$alpha[rows, ] * model$mu2[rows, ]) %*% d
+  kl <- model$KL[rows]
+  kl[is.na(kl)] <- 0
+  kl + drop(second) / (2 * s)
+}
+
 # Propose a joint start for two effects and update each by SER.
-two_effect_regression <- function(data, params, model) {
+propose_ter_refinement <- function(data, params, model) {
   stats <- compute_ter_statistics(data, model)
   d <- stats$design$d
   r <- stats$r
@@ -76,14 +83,11 @@ two_effect_regression <- function(data, params, model) {
 
   active <- sum(model$V > 0)
   # For L = 1, add a partner only to the trial.
-  if (length(model$V) == 1L) {
-    model <- add_null_effect(model, model$V[1L])
-    model$KL[2L] <- 0
-  }
+  if (length(model$V) == 1L) model <- add_null_effect(model, model$V[1L])
 
   # Two empty rows suffice to represent all distinct partial residuals.
   rows <- head(order(model$V, decreasing = TRUE), active + 2L)
-  B <- (model$alpha * model$mu)[rows, , drop = FALSE]
+  B <- model$alpha[rows, ] * model$mu[rows, ]
   if (!is.null(stats$design$G)) {
     F <- B %*% stats$design$G
   } else if (length(stats$design$center)) {
@@ -93,32 +97,120 @@ two_effect_regression <- function(data, params, model) {
                2, attr(data$X, "scaled:scale"), "/")
   } else F <- compute_BR(data, B)
 
-  # Old block ELBO relative to removing both rows. Add their cross term once.
-  second <- (model$alpha * model$mu2)[rows, , drop = FALSE] %*% d
-  kl <- model$KL[rows]
-  kl[is.na(kl)] <- 0
-  term <- (drop(B %*% r - second / 2) + rowSums(B * F)) / s - kl
-  old <- outer(term, term, "+") + tcrossprod(B, F) / s
+  # Rank the starts by the independent-row score. Check the joint ELBO afterwards.
+  cost <- ter_row_cost(model, rows, d, s)
+  gram <- tcrossprod(B, F)
+  term <- (drop(B %*% r) + diag(gram)) / s - cost
+  old <- outer(term, term, "+") + gram / s
   q <- ter_search_cpp(stats$design, r, t(F), old, lp, s, active)
   if (!length(q)) return(NULL)
 
   # Only the partner needs a point start. The first SER removes row a itself.
-  a <- rows[q$a]
-  b <- rows[q$b]
+  selected <- c(q$a, q$b)
+  rows <- rows[selected]
+  margin <- if (params$pair_updates) pair_margin(data, model, rows, cost[selected]) else 0
+  b <- rows[2]
+  model$pair <- NULL
   if (params$estimate_prior_variance) {
     V <- expand_scaled_prior_variance(params$scaled_prior_variance,
                                       get_var_y(data), length(model$V))
-    model$V[c(a, b)] <- V[c(a, b)]
+    model$V[rows] <- V[rows]
   }
   model <- compute_residuals(data, params, model, b)
   model$alpha[b, ] <- 0
   model$alpha[b, q$j] <- 1
   model$mu[b, q$j] <- q$beta
   model <- update_fitted_values(data, params, model, b)
-  model <- single_effect_update(data, params, model, a)
-  model <- single_effect_update(data, params, model, b)
+  for (l in rows) model <- single_effect_update(data, params, model, l)
   # Only the original fixed designs use the bounded second-pass scan.
   if (is.null(stats$design$key)) stats$design$bounds <- q$bounds
   model$runtime$ter <- stats$design
+
+  if (params$pair_updates && all(model$V[rows] > 0))
+    model <- initialize_pair(data, model, rows)
+  list(trial = model, margin = margin)
+}
+
+# Paired posterior updates ----
+
+# Posterior dependence of two effects. Cross is rho * (alpha_a u_a)' G (alpha_b u_b).
+pair_product <- function(data, v) {
+  if (inherits(data, "individual")) compute_Xty(data$X, compute_Xb(data$X, v))
+  else compute_Rv(data, v)
+}
+
+pair_entropy <- function(rho) log1p(-rho^2) / 2
+
+# Keep the marginal KL in model$KL. The joint entropy enters the ELBO once.
+set_effect_scale <- function(model, l, u, mu2 = model$mu[l, ]^2 + u^2) {
+  a <- model$alpha[l, ]
+  V <- model$V[l]
+  j <- a > 0
+  model$mu2[l, ] <- mu2
+  kl <- (model$mu2[l, j] / V - 1 - log(u[j]^2 / V)) / 2
+  model$KL[l] <- sum(a[j] * (log(a[j]) - log(model$pi[j]) + kl))
   model
+}
+
+initialize_pair <- function(data, model, rows) {
+  a <- rows[1]
+  b <- rows[2]
+  s <- model$sigma2
+  sd <- function(l) sqrt(1 / (1 / model$V[l] + model$predictor_weights / s))
+  ub <- sd(b) * ifelse(model$mu[b, ] < 0, -1, 1)
+  g <- pair_product(data, model$alpha[b, ] * ub)
+  ua <- sd(a) * ifelse(g > 0, -1, 1)
+  r <- -sum(model$alpha[a, ] * ua * g) / s
+  u <- rbind(ua, ub) / sqrt(1 - r^2)
+  model$pair <- list(rows = rows, u = u, rho = r, cross = -s * r^2 / (1 - r^2))
+  model <- set_effect_scale(model, a, u[1, ])
+  set_effect_scale(model, b, u[2, ])
+}
+
+# Give the incumbent the same chance to couple the proposed rows.
+# At fixed means only the row costs and the old and new pair corrections change.
+pair_margin <- function(data, model, rows, cost) {
+  if (any(model$V[rows] <= 0) || anyNA(model$KL[rows])) return(0)
+  s <- model$sigma2
+  correction <- function(p) if (is.null(p)) 0 else pair_entropy(p$rho) - p$cross / s
+  alt <- initialize_pair(data, model, rows)
+  change <- sum(cost - ter_row_cost(alt, rows, model$predictor_weights, s))
+  max(0, change + correction(alt$pair) - correction(model$pair))
+}
+
+# One coordinate of the coupled posterior, conditional on its partner.
+paired_effect_regression <- function(data, params, model, l) {
+  p <- model$pair
+  k <- match(l, p$rows)
+  b <- p$rows[3 - k]
+  V <- model$V[l]
+  s <- model$sigma2
+  t <- pair_product(data, model$alpha[b, ] * p$u[3 - k, ]) / s
+  w <- 1 / (1 / V + model$predictor_weights / s)
+  score <- model$residuals / s
+  mu <- w * score
+  sd <- sqrt(w)
+  x <- p$rho * abs(t) * sd
+  f <- (sqrt(x^2 + 4) + x) / 2
+  u <- ifelse(t > 0, -1, 1) * sd * f
+  # Report the conditional SER Bayes factor. Only position weights use the coupling.
+  lbf <- (log(w / V) + score * mu) / 2
+  lp <- log(model$pi) + lbf
+  post <- compute_posterior_weights(lp + x * f / 2 + log(f))
+  h <- -sum(post$alpha * u * t)
+  rho <- 2 * h / (1 + sqrt(1 + 4 * h^2))
+  mu2 <- mu^2 + u^2
+  Vnew <- sum(post$alpha * mu2)
+  gain <- post$lbf_model + em_kl_gain(Vnew / V) +
+    (rho - p$rho) * h + pair_entropy(rho)
+  if (gain <= 0) return(clear_effects(params, model, l))
+  model$pair$rho <- rho
+  model$pair$cross <- -s * rho * h
+  model$pair$u[k, ] <- u
+  model$alpha[l, ] <- post$alpha
+  model$mu[l, ] <- mu
+  model$lbf_variable[l, ] <- lbf
+  model$lbf[l] <- compute_posterior_weights(lp, log_only = TRUE)
+  model$V[l] <- Vnew
+  set_effect_scale(model, l, u, mu2)
 }

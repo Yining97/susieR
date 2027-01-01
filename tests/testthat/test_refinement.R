@@ -498,6 +498,26 @@ test_that("TER can split a single fitted effect without forcing a second one", {
   expect_equal(fit(c(0, 0, 20), "ter")$alpha, fit(c(0, 0, 20), FALSE)$alpha)
 })
 
+test_that("TER retains a paired posterior with EM and an excluded predictor", {
+  R <- diag(4)
+  R[1:3, 1:3] <- matrix(c(1, .6, .88, .6, 1, .88, .88, .88, 1), 3)
+  fit <- function(init = NULL) {
+    susie_rss(z = drop(R %*% c(12, 11, 0, 0)), R = R, n = 1e5,
+              z_method = "score", R_finite = FALSE, prior_weights = c(1, 1, 1, 0),
+              L = if (is.null(init)) 1 else 2, model_init = init,
+              estimate_prior_method = "EM", refine = "ter")
+  }
+  f <- fit()
+  expect_setequal(unlist(f$sets$cs, use.names = FALSE), 1:2)
+  expect_true(all(f$alpha[, 4] == 0))
+  expect_true(all(is.finite(c(f$lbf, f$lbf_variable, susie_get_posterior_sd(f)))))
+  expect_true(f$pair$rho > 0 && f$pair$rho < 1)
+  expect_true(all(diff(f$elbo) >= -1e-7))
+  warm <- fit(f)
+  expect_equal(warm$pair$rows, f$pair$rows)
+  expect_gte(susie_get_objective(warm), susie_get_objective(f) - 1e-7)
+})
+
 test_that("TER gives the same split from individual data and summary statistics", {
   set.seed(14)
   n <- 400

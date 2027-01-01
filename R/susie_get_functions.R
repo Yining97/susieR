@@ -148,9 +148,14 @@ susie_get_posterior_sd <- function(res, prior_tol = 1e-9) {
   # probability c contributes c*E[b^2] - (c*E[b])^2 to the variance.
   if (length(include_idx) > 0) {
     sw <- get_slot_weights(res)
-    return(sqrt(colSums((sw * res$alpha * res$mu2 -
-      (sw * res$alpha * res$mu)^2)[include_idx, , drop = FALSE])) /
-      assume_unit_scale(res$X_column_scale_factors))
+    v <- colSums((sw * res$alpha * res$mu2 -
+      (sw * res$alpha * res$mu)^2)[include_idx, , drop = FALSE])
+    p <- res$pair
+    if (!is.null(p) && all(p$rows %in% include_idx)) {
+      u <- res$alpha[p$rows, ] * p$u
+      v <- v + 2 * p$rho * u[1, ] * u[2, ]
+    }
+    return(sqrt(v) / assume_unit_scale(res$X_column_scale_factors))
   } else {
     return(numeric(ncol(res$mu)))
   }
@@ -230,13 +235,22 @@ susie_get_posterior_samples <- function(susie_fit, num_samples) {
   num_snps <- ncol(pip)
   b_samples <- matrix(as.numeric(NA), num_snps, num_samples)
   gamma_samples <- matrix(as.numeric(NA), num_snps, num_samples)
+  pair <- susie_fit$pair
+  if (!is.null(pair)) pair$u <- sweep(pair$u, 2, scale, "/")
   for (sample_i in 1:num_samples) {
     b <- 0
     if (length(include_idx) > 0) {
+      if (!is.null(pair)) {
+        z <- rnorm(2)
+        z[2] <- pair$rho * z[1] + sqrt(1 - pair$rho^2) * z[2]
+      }
       for (l in include_idx) {
         gamma_l <- rmultinom(1, 1, pip[l, ])
         j <- which(gamma_l != 0)
-        if (!is.null(susie_fit$nig))
+        k <- match(l, pair$rows, 0L)
+        if (k) {
+          effect_size <- posterior_mean[l, j] + pair$u[k, j] * z[k]
+        } else if (!is.null(susie_fit$nig))
           effect_size <- posterior_mean[l, j] +
             sqrt(susie_fit$nig$scale2[l, j]) /
               assume_unit_scale(susie_fit$X_column_scale_factors)[j] *
