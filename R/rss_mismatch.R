@@ -292,12 +292,13 @@ estimate_lambda_bias <- function(r, s, sigma2, R_finite_B, method,
   fisher_info0 <- 0.5 * sum((cache$s / cache$base)^2)
   se_boundary <- if (fisher_info0 > 0) sqrt(1 / fisher_info0) else Inf
 
+  nll <- function(lambda_bias) {
+    tau <- cache$base + lambda_bias * cache$s
+    0.5 * sum(log(tau) + cache$r2 / tau)
+  }
+
   if (R_mismatch_method == "mle") {
     upper_lambda <- max(c(1, 100 / R_finite_B, 10 * pos), na.rm = TRUE)
-    nll <- function(lambda_bias) {
-      tau <- cache$base + lambda_bias * cache$s
-      0.5 * sum(log(tau) + cache$r2 / tau)
-    }
     while (is.finite(upper_lambda) &&
            upper_lambda < .Machine$double.xmax / 10 &&
            nll(upper_lambda) < nll(upper_lambda / 2)) {
@@ -316,12 +317,8 @@ estimate_lambda_bias <- function(r, s, sigma2, R_finite_B, method,
                         10 * pos), na.rm = TRUE)
   upper_u <- sqrt(upper_lambda)
 
-  nll <- function(u) {
-    lambda_bias <- u^2
-    tau <- cache$base + lambda_bias * cache$s
-    0.5 * sum(log(tau) + cache$r2 / tau) + log1p((u / prior_scale)^2)
-  }
-  lambda_hat <- optimize(nll, interval = c(0, upper_u), tol = 1e-8)$minimum^2
+  neg_log_post <- function(u) nll(u^2) + log1p((u / prior_scale)^2)
+  lambda_hat <- optimize(neg_log_post, c(0, upper_u), tol = 1e-8)$minimum^2
 
   if (lambda_hat < 0.1 * se_boundary) 0 else lambda_hat
 }
