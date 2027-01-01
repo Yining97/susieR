@@ -518,6 +518,19 @@ test_that("TER retains a paired posterior with EM and an excluded predictor", {
   expect_gte(susie_get_objective(warm), susie_get_objective(f) - 1e-7)
 })
 
+test_that("TER initializes the covariance at the two selected positions", {
+  x <- setup_ss_data(p = 3, L = 2)
+  m <- x$model
+  m$alpha[2, ] <- c(1, 0, 0)
+  m$V <- c(.2, .5)
+  pair <- initialize_pair(x$data, m, 1:2, i = 3)
+  u <- c(pair$u[1, 3], pair$u[2, 1])
+  G <- x$data$XtX[c(3, 1), c(3, 1)]
+  S <- solve(G / m$sigma2 + diag(1 / m$V))
+  expect_equal(unname(u^2), diag(S))
+  expect_equal(pair$rho * prod(u), S[1, 2])
+})
+
 test_that("TER gives the same split from individual data and summary statistics", {
   set.seed(14)
   n <- 400
@@ -625,7 +638,9 @@ test_that("TER respects numerical rank and column scaling", {
   for (s in c(1e-200, 1e200)) {
     G <- s * matrix(c(1, .9, .9, 1), 2)
     r <- sqrt(s) * c(2, -1)
-    expect_equal(search(ter_inputs(G, r, 1)$design, r)$beta * sqrt(s), -2.8/.19)
+    design <- ter_inputs(G, r, 1)$design
+    expect_equal(search(design, r)$beta * sqrt(s), -2.8/.19)
+    expect_identical(search(design, rev(r))$i, 2L)
   }
 })
 

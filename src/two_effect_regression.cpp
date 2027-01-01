@@ -215,7 +215,7 @@ writable::list ter_search_cpp(const list& design, const doubles& residual,
     if (gain > best) {
       best = gain;
       proposal = writable::list({"a"_nm = as_sexp(q.a+1), "b"_nm = as_sexp(q.b+1),
-        "j"_nm = as_sexp(j+1), "beta"_nm = as_sexp(bj / scale[j]),
+        "i"_nm = as_sexp(i+1), "j"_nm = as_sexp(j+1), "beta"_nm = as_sexp(bj / scale[j]),
         "bounds"_nm = static_cast<SEXP>(bounds)});
     }
   }

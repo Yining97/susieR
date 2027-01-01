@@ -71,7 +71,7 @@ ter_row_cost <- function(model, rows, d, s) {
   kl + drop(second) / (2 * s)
 }
 
-# Propose a joint start for two effects and update each by SER.
+# Start the paired update at the joint least-squares solution.
 propose_ter_refinement <- function(data, params, model) {
   stats <- compute_ter_statistics(data, model)
   design <- stats$design
@@ -105,7 +105,6 @@ propose_ter_refinement <- function(data, params, model) {
   q <- ter_search_cpp(design, r, t(F), old, lp, s, active)
   if (!length(q)) return(NULL)
 
-  # Only the partner needs a point start. The first SER removes row a itself.
   selected <- c(q$a, q$b)
   rows <- rows[selected]
   margin <- if (params$pair_updates) pair_margin(data, model, rows, cost[selected]) else 0
@@ -116,18 +115,21 @@ propose_ter_refinement <- function(data, params, model) {
                                       get_var_y(data), length(model$V))
     model$V[rows] <- V[rows]
   }
+  # The first update removes row a, so only b needs its starting coefficient.
   model <- compute_residuals(data, params, model, b)
   model$alpha[b, ] <- 0
   model$alpha[b, q$j] <- 1
   model$mu[b, q$j] <- q$beta
   model <- update_fitted_values(data, params, model, b)
+  if (params$pair_updates && all(model$V[rows] > 0)) {
+    model$pair <- initialize_pair(data, model, rows, q$i)
+    if (is.null(model$pair)) return(list(trial = NULL, margin = margin))
+  }
   for (l in rows) model <- single_effect_update(data, params, model, l)
   # Only the original fixed designs use the bounded second-pass scan.
   if (is.null(design$key)) design$bounds <- q$bounds
   model$runtime$ter <- design
 
-  if (params$pair_updates && all(model$V[rows] > 0))
-    model <- initialize_pair(data, model, rows)
   list(trial = model, margin = margin)
 }
 
@@ -152,7 +154,7 @@ set_effect_scale <- function(model, l, u, mu2 = model$mu[l, ]^2 + u^2) {
   model
 }
 
-initialize_pair <- function(data, model, rows) {
+initialize_pair <- function(data, model, rows, i = NULL) {
   a <- rows[1]
   b <- rows[2]
   s <- model$sigma2
@@ -160,12 +162,10 @@ initialize_pair <- function(data, model, rows) {
   ub <- sd(b) * ifelse(model$mu[b, ] < 0, -1, 1)
   g <- pair_product(data, model$alpha[b, ] * ub)
   ua <- sd(a) * ifelse(g > 0, -1, 1)
-  r <- -sum(model$alpha[a, ] * ua * g) / s
+  r <- if (is.null(i)) -sum(model$alpha[a, ] * ua * g) / s else -ua[i] * g[i] / s
   if (!is.finite(r) || r >= 1) return(NULL)
   u <- rbind(ua, ub) / sqrt(1 - r^2)
-  model$pair <- list(rows = rows, u = u, rho = r, cross = -s * r^2 / (1 - r^2))
-  model <- set_effect_scale(model, a, u[1, ])
-  set_effect_scale(model, b, u[2, ])
+  list(rows = rows, u = u, rho = r, cross = -s * r^2 / (1 - r^2))
 }
 
 # Give the incumbent the same chance to couple the proposed rows.
@@ -174,10 +174,12 @@ pair_margin <- function(data, model, rows, cost) {
   if (any(model$V[rows] <= 0) || anyNA(model$KL[rows])) return(0)
   s <- model$sigma2
   correction <- function(p) if (is.null(p)) 0 else pair_entropy(p$rho) - p$cross / s
-  alt <- initialize_pair(data, model, rows)
-  if (is.null(alt)) return(Inf)
+  pair <- initialize_pair(data, model, rows)
+  if (is.null(pair)) return(Inf)
+  alt <- model
+  for (k in 1:2) alt <- set_effect_scale(alt, rows[k], pair$u[k, ])
   change <- sum(cost - ter_row_cost(alt, rows, model$predictor_weights, s))
-  max(0, change + correction(alt$pair) - correction(model$pair))
+  max(0, change + correction(pair) - correction(model$pair))
 }
 
 # One coordinate of the coupled posterior, conditional on its partner.
