@@ -408,13 +408,6 @@ ibss_finalize <- function(data, params, model, elbo = NULL, iter = NA_integer_,
       model$R_finite_diagnostics$R_mismatch <- data$R_mismatch
     if (!is.null(model$shat2_inflation))
       model$R_finite_diagnostics$per_variable_penalty <- as.vector(model$shat2_inflation - 1)
-    # Q_art / artifact fields are present only when R_mismatch is active
-    # (set by fit_R_mismatch). Copy whichever exist.
-    for (fld in c("Q_art", "artifact_flag", "artifact_evaluable",
-                  "low_eigen_count", "low_eigen_fraction", "eig_delta",
-                  "mode_label", "R_mismatch_method"))
-      if (!is.null(model[[fld]]))
-        model$R_finite_diagnostics[[fld]] <- model[[fld]]
     if (!is.null(model$R_mismatch_trace))
       model$R_finite_diagnostics$R_mismatch_trace <- model$R_mismatch_trace
     if (!is.null(model$R_mismatch_init))
@@ -436,6 +429,12 @@ ibss_finalize <- function(data, params, model, elbo = NULL, iter = NA_integer_,
       warning_message(msg)
       warning(msg, call. = FALSE)
     }
+  }
+
+  # Publish the last accepted reference checks before constructing the trace.
+  if (!is.null(model$ter_report)) {
+    model[names(model$ter_report)] <- model$ter_report
+    model$ter_report <- NULL
   }
 
   # Tracking Across Iterations

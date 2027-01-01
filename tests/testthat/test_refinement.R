@@ -658,6 +658,11 @@ test_that("TER commits only after the new fit converges", {
   expect_identical(names(fit$pip), letters[1:3])
   expect_equal(sort(unlist(fit$sets$cs, use.names = FALSE)), 1:2)
   expect_false(fit$R_finite_diagnostics$SER_fallback)
+  d <- fit$R_finite_diagnostics
+  expect_identical(names(d$bf_attenuation$cs_max), names(fit$sets$cs))
+  expect_equal(fit$trace$cs_sensitivity$cs_max_bf_attenuation,
+               unname(d$bf_attenuation$cs_max))
+  expect_true(max(d$bf_attenuation$cs_max) > 5)
 
   strict <- function(refine) run(R_finite = 2000, R_mismatch = "eb_mix",
     refine = refine, convergence_method = "pip",
@@ -708,6 +713,24 @@ test_that("rRSS uses the same projected objective for a sketch and its LD", {
     list(G = crossprod(b$X), h = b$Xty)
   }
   expect_equal(build(X = X), build(R = R), tolerance = 1e-8)
+})
+
+test_that("TER whitening gives the joint score and precision under population mismatch", {
+  C <- matrix(c(1, .6, .88, .6, 1, .88, .88, .88, 1), 3)
+  z <- c(4, 3, 2)
+  a <- susie_rss(z = z, R = C, n = 501, L = 1, R_mismatch = "eb",
+                 z_method = "score", convergence_method = "pip", init_only = TRUE)
+  f <- susie_workhorse(a$data, a$params)
+  f$sigma2 <- 0.8
+  f$R_finite_diagnostics$lambda_bias <- 0.03
+  f$mu[] <- 0.1
+  b <- sqrt(500) * get_total_effect(f)
+  eta <- C %*% b
+  H <- sum(b * eta) * C + tcrossprod(eta)
+  D <- rss_ter_design(a$data, f)
+  P <- solve(C + 0.03 * H / f$sigma2)
+  expect_equal(crossprod(D$X) / 500, C %*% P %*% C)
+  expect_equal(D$Xty / sqrt(500), drop(C %*% P %*% z))
 })
 
 test_that("TER leaves panel weight estimation to the initial fit", {

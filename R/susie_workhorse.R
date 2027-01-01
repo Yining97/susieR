@@ -145,12 +145,12 @@ susie_workhorse <- function(data, params) {
       if (!is.null(saved)) {
         if (elbo[iter + 1] <= saved$value + params$tol) break
         if (!is.null(params$ter_check)) {
-          sets <- params$ter_check(model)
-          if (identical(sets, FALSE)) {
+          report <- params$ter_check(model)
+          if (identical(report, FALSE)) {
             reason <- "reliability"
             break
           }
-          model$ter_sets <- sets
+          model$ter_report <- report
         }
         accepted <- accepted + 1L
         saved <- NULL

@@ -704,7 +704,8 @@ susie_ss <- function(XtX, Xty, yty, n,
 #'   stopped. With reference uncertainty, TER uses a fixed covariance
 #'   estimated from the initial fit. Each converged proposal is checked
 #'   against the original reference. A rejected update preserves the last
-#'   accepted fit. The reference diagnostics describe the initial fit.}
+#'   accepted fit. The mismatch estimate and per-variable penalty describe the
+#'   initial fit. Reliability diagnostics describe the returned fit.}
 #'
 #' \item{R_finite_diagnostics}{A list of diagnostics for the
 #'   R-uncertainty correction (only present when \code{R_finite} is provided

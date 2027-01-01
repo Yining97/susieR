@@ -130,6 +130,11 @@ summarize_R_bf_attenuation <- function(model, threshold = 30) {
 
 # Use the same reliability rule for the initial fit and each TER proposal.
 check_R_reliability <- function(model, params) {
+  for (fld in c("Q_art", "artifact_flag", "artifact_evaluable",
+                "low_eigen_count", "low_eigen_fraction", "eig_delta",
+                "mode_label", "R_mismatch_method"))
+    if (!is.null(model[[fld]]))
+      model$R_finite_diagnostics[[fld]] <- model[[fld]]
   threshold <- params$R_sensitivity_threshold
   model <- summarize_R_bf_attenuation(model, if (is.null(threshold)) 30 else threshold)
   model$R_finite_diagnostics$R_reliability_flag <-
@@ -812,12 +817,17 @@ rss_ter_design <- function(data, fit) {
   F <- U / d
   b <- s * get_total_effect(fit)
   g <- drop(X %*% b)
-  eta <- drop(crossprod(X, g))
-  r <- length(d)
   v <- sum(g^2)
-  H <- diag(v, r) + tcrossprod(g)
-  V <- matrix(0, r, r)
-  if (is.finite(B) && v > 0) {
+  Y <- F %*% (data$Xty / s)
+  lambda <- fit$R_finite_diagnostics$lambda_bias
+  finite <- v > 0 && is.finite(B)
+  population <- v > 0 && isTRUE(lambda > 0)
+  mixed <- population && identical(data$R_mismatch, "eb_mix")
+  if (finite || mixed) eta <- drop(crossprod(X, g))
+  r <- length(d)
+  V <- 0
+  if (finite) {
+    H <- diag(v, r) + tcrossprod(g)
     T <- sweep(F, 2, eta, "*") + sweep(X, 2, b, "*")
     A <- tcrossprod(sweep(X, 2, eta, "*"), T)
     # Stream T (R o R) T' by columns for a low-rank reference.
@@ -828,21 +838,26 @@ rss_ter_design <- function(data, fit) {
     }
     V <- (H - A - t(A) + V / 2) / (B - 1)
   }
-  lambda <- fit$R_finite_diagnostics$lambda_bias
-  if (isTRUE(lambda > 0) && v > 0) {
-    if (identical(data$R_mismatch, "eb_mix")) {
-      w <- compute_mixture_gate(data$Xty - s * eta, eta^2, B, lambda,
-                                fit$sigma2, data, data$z_marginal, data$eb_mix_z_ref)
-      W <- tcrossprod(sweep(F, 2, sqrt(w), "*"), X)
-      H <- v * tcrossprod(W) + tcrossprod(W %*% g)
-    }
-    V <- V + lambda * H
+  if (mixed) {
+    w <- compute_mixture_gate(data$Xty - s * eta, eta^2, B, lambda,
+                              fit$sigma2, data, data$z_marginal, data$eb_mix_z_ref)
+    W <- tcrossprod(sweep(F, 2, sqrt(w), "*"), X)
+    H <- v * tcrossprod(W) + tcrossprod(W %*% g)
   }
-  Y <- F %*% (data$Xty / s)
-  if (v > 0 && (is.finite(B) || isTRUE(lambda > 0))) {
+  if (finite || mixed) {
+    if (population) V <- V + lambda * H
     L <- t(chol(diag(r) + V / fit$sigma2))
     X <- forwardsolve(L, X)
     Y <- forwardsolve(L, Y)
+  } else if (population) {
+    # In LD coordinates the inflation is lambda * (v I + g g').
+    a <- lambda * v / fit$sigma2
+    f <- 1 / sqrt(1 + a)
+    u <- g / sqrt(v)
+    delta <- 1 / sqrt(1 + 2 * a) - f
+    whiten <- function(M) f * M + delta * (u %*% crossprod(u, M))
+    X <- whiten(X)
+    Y <- whiten(Y)
   }
   X <- sweep(X, 2, s, "*")
   colnames(X) <- colnames(fit$alpha)
@@ -857,7 +872,7 @@ rss_ter_design <- function(data, fit) {
 
 # Evaluate the reportable effects on the original reference. The product
 # cache and SER statistics in the refinement fit use the whitened design.
-rss_ter_check <- function(data, params, model, lambda) {
+rss_ter_check <- function(data, params, model, diagnostics) {
   model <- trim_null_effects(data, params, model)
   model$runtime <- NULL
   model$XtXr <- compute_Rv(data, get_total_effect(model))
@@ -865,16 +880,17 @@ rss_ter_check <- function(data, params, model, lambda) {
     model <- update_R_artifact(data, params, model,
                                (data$Xty - model$XtXr) / sqrt(data$n - 1))
   model$sets <- get_cs(data, params, model)
-  model$R_finite_diagnostics <- data$R_finite_diagnostics
+  model$R_finite_diagnostics <- diagnostics
   model$predictor_weights <- attr(if (is.null(data$X)) data$XtX else data$X, "d")
-  model$lambda_bias <- lambda
+  model$lambda_bias <- diagnostics$lambda_bias
   for (l in model$sets$cs_index) {
     model <- compute_residuals(data, params, model, l)
     stats <- compute_ser_statistics(data, params, model, l)
     model <- record_R_bf_attenuation(model, stats, V = model$V[l], l = l)
   }
   model <- check_R_reliability(model, params)
-  if (model$R_finite_diagnostics$R_reliability_flag) FALSE else model$sets
+  if (model$R_finite_diagnostics$R_reliability_flag) return(FALSE)
+  model[c("sets", "XtXr", "R_finite_diagnostics")]
 }
 
 refine_rss <- function(data, params) {
@@ -886,8 +902,9 @@ refine_rss <- function(data, params) {
   }
 
   original <- params
-  params$ter_check <- function(model)
-    rss_ter_check(data, original, model, pilot$R_finite_diagnostics$lambda_bias)
+  diagnostics <- pilot$R_finite_diagnostics
+  diagnostics$bf_attenuation <- diagnostics$R_sensitivity_flag <- NULL
+  params$ter_check <- function(model) rss_ter_check(data, original, model, diagnostics)
   params$L_greedy <- NULL
   params$L <- nrow(pilot$alpha)
   params$model_init <- pilot
@@ -904,13 +921,9 @@ refine_rss <- function(data, params) {
     pilot$ter <- if (is.character(fit)) list(accepted = 0L, reason = fit) else fit$ter
     return(pilot)
   }
-  # Report on the original scale and use the supplied LD for CS purity.
-  fit$sets <- fit$ter_sets
-  fit$ter_sets <- NULL
   fit$z <- pilot$z
-  fit$XtXr <- compute_Rv(data, get_total_effect(fit))
-  fields <- intersect(c("R_finite_diagnostics", "R_finite_B",
-                        names(pilot$R_finite_diagnostics)), names(pilot))
-  fit[fields] <- pilot[fields]
+  fit$R_finite_B <- pilot$R_finite_B
+  fields <- intersect(names(fit$R_finite_diagnostics), names(pilot))
+  fit[fields] <- fit$R_finite_diagnostics[fields]
   fit
 }
