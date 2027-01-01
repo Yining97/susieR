@@ -16,7 +16,8 @@
 susie_workhorse <- function(data, params) {
   ter <- identical(params$refine, "ter")
 
-  if (ter && !is.null(data$R_finite_B) && identical(class(data), "ss"))
+  if (ter && !is.null(data$R_finite_B) && inherits(data, "ss") &&
+      !inherits(data, "ss_mixture"))
     return(refine_rss(data, params))
 
   # Fixed-lambda refits share the same initial precision matrix.

@@ -71,6 +71,7 @@ articles:
     contents:
     - sparse_susie_eval
     - susie_refine
+    - two_effect_refinement
     - l0_initialization
     - trend_filtering
     - susie_unmappable_effects

@@ -26,8 +26,6 @@ susie_rss(
   z_method = c("wald", "score"),
   estimate_prior_variance = TRUE,
   estimate_prior_method = c("optim", "EM", "simple"),
-  prior_variance_grid = NULL,
-  mixture_weights = NULL,
   unmappable_effects = c("none", "inf", "ash", "ash_filter_archived"),
   check_null_threshold = 0,
   prior_tol = 1e-09,
@@ -166,19 +164,7 @@ value supplied to \code{scaled_prior_variance}.}
 variance. When \code{estimate_prior_method = "simple"} is used, the
 likelihood at the specified prior variance is compared to the
 likelihood at a variance of zero, and the setting with the larger
-likelihood is retained. When \code{prior_variance_grid} is provided,
-this is automatically set to \code{"fixed_mixture"}.}
-
-\item{prior_variance_grid}{Numeric vector of K prior variances defining
-a mixture-of-normals prior on effect sizes. When provided, the SER
-evaluates Bayes factors at each grid point and forms a mixture BF
-weighted by \code{mixture_weights}. This bypasses the scalar prior
-variance optimization. Default is \code{NULL} (standard scalar V path).}
-
-\item{mixture_weights}{Numeric vector of K non-negative weights summing
-to 1, giving the mixture proportions for the variance grid. Default is
-\code{NULL}, which uses uniform weights when \code{prior_variance_grid}
-is provided.}
+likelihood is retained.}
 
 \item{unmappable_effects}{The method for modeling unmappable effects:
 "none", "inf", "ash".}
@@ -340,7 +326,7 @@ for two consecutive iterations, without a joint ELBO for \code{L > 1}.
 With an intercept, the residual dimension is \code{n - 1};
 \code{susie_ss} and \code{susie_rss} assume centered statistics.
 NIG requires \code{n} for summary statistics and does not support
-refinement, mixture priors, slot activity or unmappable effects.}
+refinement, slot activity or unmappable effects.}
 
 \item{beta0}{Positive NIG rate parameter (twice the inverse-gamma rate).
 Defaults to \code{alpha0 * var(y)}, fixed from the original response

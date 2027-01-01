@@ -150,19 +150,7 @@
 #'   variance. When \code{estimate_prior_method = "simple"} is used, the
 #'   likelihood at the specified prior variance is compared to the
 #'   likelihood at a variance of zero, and the setting with the larger
-#'   likelihood is retained. When \code{prior_variance_grid} is provided,
-#'   this is automatically set to \code{"fixed_mixture"}.
-#'
-#' @param prior_variance_grid Numeric vector of K prior variances defining
-#'   a mixture-of-normals prior on effect sizes. When provided, the SER
-#'   evaluates Bayes factors at each grid point and forms a mixture BF
-#'   weighted by \code{mixture_weights}. This bypasses the scalar prior
-#'   variance optimization. Default is \code{NULL} (standard scalar V path).
-#'
-#' @param mixture_weights Numeric vector of K non-negative weights summing
-#'   to 1, giving the mixture proportions for the variance grid. Default is
-#'   \code{NULL}, which uses uniform weights when \code{prior_variance_grid}
-#'   is provided.
+#'   likelihood is retained.
 #'
 #' @param unmappable_effects The method for modeling unmappable effects:
 #'   "none", "inf", "ash".
@@ -292,7 +280,7 @@
 #'   With an intercept, the residual dimension is \code{n - 1};
 #'   \code{susie_ss} and \code{susie_rss} assume centered statistics.
 #'   NIG requires \code{n} for summary statistics and does not support
-#'   refinement, mixture priors, slot activity or unmappable effects.
+#'   refinement, slot activity or unmappable effects.
 #'
 #' @param beta0 Positive NIG rate parameter (twice the inverse-gamma rate).
 #'   Defaults to \code{alpha0 * var(y)}, fixed from the original response
@@ -386,8 +374,6 @@ susie <- function(X, y, L = min(10, ncol(X)),
                   estimate_residual_method = c("MoM", "MLE", "NIG"),
                   estimate_prior_variance = TRUE,
                   estimate_prior_method = c("optim", "EM", "simple"),
-                  prior_variance_grid = NULL,
-                  mixture_weights = NULL,
                   unmappable_effects = c("none", "inf", "ash", "ash_filter_archived"),
                   check_null_threshold = 0,
                   prior_tol = 1e-9,
@@ -429,12 +415,7 @@ susie <- function(X, y, L = min(10, ncol(X)),
   if (missing(max_iter) && estimate_residual_method == "NIG")
     max_iter <- 300
   convergence_method       <- match.arg(convergence_method)
-  mp <- resolve_mixture_prior(estimate_prior_method, estimate_prior_variance,
-                              prior_variance_grid, mixture_weights)
-  estimate_prior_method   <- mp$estimate_prior_method
-  estimate_prior_variance <- mp$estimate_prior_variance
-  prior_variance_grid     <- mp$prior_variance_grid
-  mixture_weights         <- mp$mixture_weights
+  estimate_prior_method    <- match.arg(estimate_prior_method)
 
   # Construct data and params objects
   susie_objects <- individual_data_constructor(
@@ -442,7 +423,6 @@ susie <- function(X, y, L = min(10, ncol(X)),
     prior_weights, null_weight, standardize, intercept,
     estimate_residual_variance, estimate_residual_method,
     estimate_prior_variance, estimate_prior_method,
-    prior_variance_grid, mixture_weights,
     unmappable_effects, check_null_threshold, prior_tol,
     residual_variance_upperbound, model_init, s_init, coverage,
     min_abs_corr, compute_univariate_zscore, na.rm,
@@ -530,8 +510,6 @@ susie_ss <- function(XtX, Xty, yty, n,
                      residual_variance_upperbound = Inf,
                      estimate_prior_variance = TRUE,
                      estimate_prior_method = c("optim", "EM", "simple"),
-                     prior_variance_grid = NULL,
-                     mixture_weights = NULL,
                      unmappable_effects = c("none", "inf", "ash", "ash_filter_archived"),
                      check_null_threshold = 0,
                      prior_tol = 1e-9,
@@ -567,12 +545,7 @@ susie_ss <- function(XtX, Xty, yty, n,
   if (missing(max_iter) && estimate_residual_method == "NIG")
     max_iter <- 300
   convergence_method       <- match.arg(convergence_method)
-  mp <- resolve_mixture_prior(estimate_prior_method, estimate_prior_variance,
-                              prior_variance_grid, mixture_weights)
-  estimate_prior_method   <- mp$estimate_prior_method
-  estimate_prior_variance <- mp$estimate_prior_variance
-  prior_variance_grid     <- mp$prior_variance_grid
-  mixture_weights         <- mp$mixture_weights
+  estimate_prior_method    <- match.arg(estimate_prior_method)
 
   # Construct data and params objects
   susie_objects <- sufficient_stats_constructor(
@@ -590,8 +563,6 @@ susie_ss <- function(XtX, Xty, yty, n,
     residual_variance_upperbound = residual_variance_upperbound,
     estimate_prior_variance = estimate_prior_variance,
     estimate_prior_method = estimate_prior_method,
-    prior_variance_grid = prior_variance_grid,
-    mixture_weights = mixture_weights,
     unmappable_effects = unmappable_effects,
     check_null_threshold = check_null_threshold, prior_tol = prior_tol,
     max_iter = max_iter, tol = tol, convergence_method = convergence_method,
@@ -794,8 +765,6 @@ susie_rss <- function(z = NULL, R = NULL, n = NULL,
                       z_method = c("wald", "score"),
                       estimate_prior_variance = TRUE,
                       estimate_prior_method = c("optim", "EM", "simple"),
-                      prior_variance_grid = NULL,
-                      mixture_weights = NULL,
                       unmappable_effects = c("none", "inf", "ash", "ash_filter_archived"),
                       check_null_threshold = 0,
                       prior_tol = 1e-9,
@@ -849,12 +818,7 @@ susie_rss <- function(z = NULL, R = NULL, n = NULL,
                           c("none", "eb", "eb_mix", "eb_ser_init",
                             "eb_force_init", "eb_no_init"))
   control <- validate_susie_rss_control(control)
-  mp <- resolve_mixture_prior(estimate_prior_method, estimate_prior_variance,
-                              prior_variance_grid, mixture_weights)
-  estimate_prior_method   <- mp$estimate_prior_method
-  estimate_prior_variance <- mp$estimate_prior_variance
-  prior_variance_grid     <- mp$prior_variance_grid
-  mixture_weights         <- mp$mixture_weights
+  estimate_prior_method    <- match.arg(estimate_prior_method)
 
   susie_objects <- summary_stats_constructor(
     z = z, R = R, X = X, n = n,
@@ -868,8 +832,6 @@ susie_rss <- function(z = NULL, R = NULL, n = NULL,
     estimate_residual_method = estimate_residual_method,
     estimate_prior_variance = estimate_prior_variance,
     estimate_prior_method = estimate_prior_method,
-    prior_variance_grid = prior_variance_grid,
-    mixture_weights = mixture_weights,
     unmappable_effects = unmappable_effects,
     check_null_threshold = check_null_threshold, prior_tol = prior_tol,
     residual_variance_lowerbound = residual_variance_lowerbound,
@@ -1002,8 +964,6 @@ susie_rss_lambda <- function(z = NULL, R = NULL, n = NULL,
                              z_method = c("wald", "score"),
                              estimate_prior_variance = TRUE,
                              estimate_prior_method = c("optim", "EM", "simple"),
-                             prior_variance_grid = NULL,
-                             mixture_weights = NULL,
                              check_null_threshold = 0,
                              prior_tol = 1e-9,
                              residual_variance_lowerbound = 0,
@@ -1032,12 +992,7 @@ susie_rss_lambda <- function(z = NULL, R = NULL, n = NULL,
 
   convergence_method       <- match.arg(convergence_method)
   z_method                 <- match.arg(z_method)
-  mp <- resolve_mixture_prior(estimate_prior_method, estimate_prior_variance,
-                              prior_variance_grid, mixture_weights)
-  estimate_prior_method   <- mp$estimate_prior_method
-  estimate_prior_variance <- mp$estimate_prior_variance
-  prior_variance_grid     <- mp$prior_variance_grid
-  mixture_weights         <- mp$mixture_weights
+  estimate_prior_method    <- match.arg(estimate_prior_method)
 
   susie_objects <- rss_lambda_constructor(
     z = z, R = R, X = X, n = n,
@@ -1051,8 +1006,6 @@ susie_rss_lambda <- function(z = NULL, R = NULL, n = NULL,
     estimate_residual_method = estimate_residual_method,
     estimate_prior_variance = estimate_prior_variance,
     estimate_prior_method = estimate_prior_method,
-    prior_variance_grid = prior_variance_grid,
-    mixture_weights = mixture_weights,
     check_null_threshold = check_null_threshold, prior_tol = prior_tol,
     residual_variance_lowerbound = residual_variance_lowerbound,
     model_init = model_init, coverage = coverage, min_abs_corr = min_abs_corr, median_abs_corr = median_abs_corr,

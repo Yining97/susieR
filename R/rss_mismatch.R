@@ -871,12 +871,10 @@ rss_ter_check <- function(data, params, model, lambda) {
   model$R_finite_diagnostics <- data$R_finite_diagnostics
   model$predictor_weights <- attr(if (is.null(data$X)) data$XtX else data$X, "d")
   model$lambda_bias <- lambda
-  if (params$estimate_prior_method != "fixed_mixture") {
-    for (l in model$sets$cs_index) {
-      model <- compute_residuals(data, params, model, l)
-      stats <- compute_ser_statistics(data, params, model, l)
-      model <- record_R_bf_attenuation(model, stats, V = model$V[l], l = l)
-    }
+  for (l in model$sets$cs_index) {
+    model <- compute_residuals(data, params, model, l)
+    stats <- compute_ser_statistics(data, params, model, l)
+    model <- record_R_bf_attenuation(model, stats, V = model$V[l], l = l)
   }
   model <- check_R_reliability(model, params)
   if (model$R_finite_diagnostics$R_reliability_flag) FALSE else model$sets

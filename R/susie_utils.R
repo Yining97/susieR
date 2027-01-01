@@ -762,13 +762,8 @@ validate_and_override_params <- function(params) {
          "'MoM' (the default).")
   }
 
-  # Override prior estimation method when estimation is disabled,
-  # unless using a fixed mixture prior (which does not estimate V but
-  # still needs the mixture BF computation path)
-  if (!params$estimate_prior_variance &&
-      params$estimate_prior_method != "fixed_mixture") {
+  if (!params$estimate_prior_variance)
     params$estimate_prior_method <- "none"
-  }
 
   # Handle NIG parameters for small sample correction
   if (use_NIG_method) {
@@ -835,8 +830,7 @@ validate_and_override_params <- function(params) {
       stop("NIG posterior second moments require n_effective + alpha0 > 2.")
     if (refining)
       stop("Refinement is not supported with NIG: GIBSS has no joint ELBO.")
-    if (params$unmappable_effects != "none" || !is.null(params$slot_prior) ||
-        params$estimate_prior_method == "fixed_mixture")
+    if (params$unmappable_effects != "none" || !is.null(params$slot_prior))
       stop("NIG requires a scalar prior per effect, without unmappable effects or slot_prior.")
     if (params$estimate_prior_method == "uniroot")
       stop("Use optim, EM or simple for NIG prior estimation.")

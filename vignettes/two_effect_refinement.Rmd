@@ -1,0 +1,95 @@
+---
+title: "Two-effect refinement in SuSiE"
+date: "`r Sys.Date()`"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Two-effect refinement in SuSiE}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#", fig.width = 6.5,
+                      fig.height = 3.4, fig.align = "center", dpi = 120)
+```
+
+In Figure 4b of [Wang et al. (2020)](https://doi.org/10.1111/rssb.12388),
+the mean rises by eight units and falls by the same amount two observations
+later. In that example SuSiE fitted a constant mean from the default
+initialization and recovered the signal when initialized at the true change
+points. Here we use two-effect refinement (TER) to recover the signal
+without supplying either location or effect size.
+
+## Two changes that are hard to detect one at a time
+
+We reproduce the [original example](https://stephenslab.github.io/susie-paper/manuscript_results/changepoint_example.html#Convergence-issue)
+in which only observations 50 and 51 have a nonzero mean.
+
+```{r}
+library(susieR)
+set.seed(1)
+y <- rnorm(100)
+y[50:51] <- y[50:51] + 8
+```
+
+As in [Trend filtering](trend_filtering.html), column $j$ of the design
+matrix is a step function that jumps from zero to one just after observation
+$j$. We use the same scaling as `susie_trendfilter()` and write out all
+99 columns so that `susie()` can search over pairs of steps. Both fits
+use the default upper bound of `L = 10` effects.
+
+```{r}
+n <- length(y)
+X <- 1 * outer(1:n, 1:(n - 1), ">")
+fit <- susie(X, y, standardize = FALSE)
+fit$sets$cs
+```
+
+A step that fits the rise at observation 50 would also raise the fitted
+mean at observations 52 through 100. Since neither step alone fits well,
+iterative Bayesian stepwise selection (IBSS) reports no credible sets,
+leaving the [original refinement procedure](susie_refine.html) with no
+set to exclude.
+
+## Fitting the two steps together
+
+The two relevant columns have correlation `r round(cor(X[, 49], X[, 51]), 2)`,
+yet their difference is nonzero only at observations 50 and 51. In fact,
+the entire signal can be written as $8(X_{49}-X_{51})$. The same
+difficulty arises in genetic fine-mapping when two positively correlated
+variants have effects of opposite sign.
+
+Setting `refine = "ter"` asks SuSiE to search for two predictors that
+jointly explain the residual after IBSS converges. Here the search starts
+from the constant fit, with all 99 locations available for each change.
+
+```{r}
+fit_ter <- susie(X, y, standardize = FALSE, refine = "ter")
+fit_ter$sets$cs
+round(c(IBSS = susie_get_objective(fit),
+        TER = susie_get_objective(fit_ter)), 1)
+```
+
+The two 95% credible sets each contain a single location, 49 and 51.
+The evidence lower bound (ELBO) increases from $-181.8$ to $-148.2$,
+the value obtained to one decimal place in the original analysis with
+the true locations and effect sizes supplied as starting values.
+
+```{r fitted-means, fig.alt="The IBSS fit is flat. TER fits a rise at observation 50 and a return to baseline at observation 52."}
+par(mar = c(4, 4, 1, 1))
+plot(y, pch = 16, cex = 0.7, col = "grey50", xlab = "Observation",
+     ylab = "Response")
+lines(predict(fit), type = "s", col = "#0072B2", lwd = 2, lty = 2)
+lines(predict(fit_ter), type = "s", col = "#D55E00", lwd = 2)
+legend("topright", c("IBSS", "IBSS with TER"), col = c("#0072B2", "#D55E00"),
+       lwd = 2, lty = c(2, 1), bty = "n")
+```
+
+## How the joint fit enters IBSS
+
+TER uses the joint regression to propose starting values for two single
+effects. It then updates each effect in turn by single-effect regression,
+allowing each update to reconsider every location. If the ELBO increases
+by more than `tol`, SuSiE resumes IBSS over all effects. It keeps the new
+fit only if IBSS converges again and the gain still exceeds `tol`.
+The credible sets above come from this final fit.

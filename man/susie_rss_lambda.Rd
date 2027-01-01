@@ -23,8 +23,6 @@ susie_rss_lambda(
   z_method = c("wald", "score"),
   estimate_prior_variance = TRUE,
   estimate_prior_method = c("optim", "EM", "simple"),
-  prior_variance_grid = NULL,
-  mixture_weights = NULL,
   check_null_threshold = 0,
   prior_tol = 1e-09,
   residual_variance_lowerbound = 0,
@@ -120,19 +118,7 @@ initial value; when \code{FALSE}, it is held fixed.}
 variance. When \code{estimate_prior_method = "simple"} is used, the
 likelihood at the specified prior variance is compared to the
 likelihood at a variance of zero, and the setting with the larger
-likelihood is retained. When \code{prior_variance_grid} is provided,
-this is automatically set to \code{"fixed_mixture"}.}
-
-\item{prior_variance_grid}{Numeric vector of K prior variances defining
-a mixture-of-normals prior on effect sizes. When provided, the SER
-evaluates Bayes factors at each grid point and forms a mixture BF
-weighted by \code{mixture_weights}. This bypasses the scalar prior
-variance optimization. Default is \code{NULL} (standard scalar V path).}
-
-\item{mixture_weights}{Numeric vector of K non-negative weights summing
-to 1, giving the mixture proportions for the variance grid. Default is
-\code{NULL}, which uses uniform weights when \code{prior_variance_grid}
-is provided.}
+likelihood is retained.}
 
 \item{check_null_threshold}{When the prior variance is estimated,
 compare its likelihood to the likelihood at zero and use zero
