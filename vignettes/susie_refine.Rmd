@@ -68,8 +68,9 @@ one for each causal variant.
 
 ## Two-effect refinement
 
-We can also use `refine = "ter"` to search for a pair of SNPs jointly
-after IBSS converges.
+We can also use `refine = "ter"` to fit a pair of SNPs jointly after
+IBSS converges. Each location update then accounts for uncertainty in
+the other effect size.
 
 ```{r}
 fitted_ter <- with(FinemappingConvergence,

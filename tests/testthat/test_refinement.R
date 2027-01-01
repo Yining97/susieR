@@ -675,6 +675,8 @@ test_that("TER commits only after the new fit converges", {
   fit <- run(R_finite = 2000, R_mismatch = "eb_mix", refine = "ter",
              convergence_method = "pip")
   expect_equal(fit$ter$accepted, 1)
+  expect_true(fit$pair$rho > 0 && fit$pair$rho < 1)
+  expect_equal(fit$V, rowSums(fit$alpha * fit$mu2), tolerance = 1e-12)
   expect_identical(names(fit$pip), letters[1:3])
   expect_equal(sort(unlist(fit$sets$cs, use.names = FALSE)), 1:2)
   expect_false(fit$R_finite_diagnostics$SER_fallback)
@@ -713,9 +715,9 @@ test_that("rRSS completes greedy fitting before TER and keeps accepted updates",
   run <- function(k) susie_rss(z = drop(R %*% c(12, 11, 0, 10, 9, 0)), R = R,
     n = 1e5, L = 4, R_finite = 1e4, z_method = "score", convergence_method = "pip",
     refine = "ter", max_iter = k, track_fit = TRUE)
-  first <- run(4)
+  first <- run(5)
   expect_identical(first$ter, list(accepted = 1L, reason = "max_iter"))
-  expect_identical(run(5), first)
+  expect_identical(run(6), first)
   expect_equal(run(100)$ter$accepted, 2L)
 })
 

@@ -71,9 +71,7 @@ round(c(IBSS = susie_get_objective(fit),
 ```
 
 The two 95% credible sets each contain a single location, 49 and 51.
-The evidence lower bound (ELBO) increases from $-181.8$ to $-148.2$,
-the value obtained to one decimal place in the original analysis with
-the true locations and effect sizes supplied as starting values.
+The evidence lower bound (ELBO) increases from $-181.8$ to $-146.9$.
 
 ```{r fitted-means, fig.alt="The IBSS fit is flat. TER fits a rise at observation 50 and a return to baseline at observation 52."}
 par(mar = c(4, 4, 1, 1))
@@ -85,11 +83,10 @@ legend("topright", c("IBSS", "IBSS with TER"), col = c("#0072B2", "#D55E00"),
        lwd = 2, lty = c(2, 1), bty = "n")
 ```
 
-## How the joint fit enters IBSS
+## How TER updates the pair
 
-TER uses the joint regression to propose starting values for two single
-effects. It then updates each effect in turn by single-effect regression,
-allowing each update to reconsider every location. If the ELBO increases
-by more than `tol`, SuSiE resumes IBSS over all effects. It keeps the new
-fit only if IBSS converges again and the gain still exceeds `tol`.
-The credible sets above come from this final fit.
+A larger upward step requires a larger downward step to bring the mean
+back to baseline. Variational two-effect regression captures this
+dependence in a joint posterior for the step sizes. As IBSS revisits
+each location, it uses both the estimated size of the other step and
+the uncertainty in that estimate. Each change has its own credible set.

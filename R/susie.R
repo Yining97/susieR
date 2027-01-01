@@ -81,8 +81,7 @@
 #'
 #' @param L Maximum number of non-zero effects in the model. If L is larger than
 #' the number of covariates, p, L is set to p.
-#' With \code{refine = "ter"} and \code{L = 1}, a second effect is added
-#' only if the two-effect restart improves the ELBO by more than \code{tol}.
+#' With \code{L = 1}, \code{refine = "ter"} can split one effect into two.
 #'
 #' @param scaled_prior_variance The prior variance, divided by
 #'   \code{var(y)} (or by \code{(1/(n-1))yty} for
@@ -247,12 +246,12 @@
 #'   residual variance. It is only relevant when
 #'   \code{estimate_residual_variance = TRUE}.
 #'
-#' @param refine If \code{refine = TRUE}, then an additional
-#'  iterative refinement procedure is used, after the IBSS algorithm,
-#'  to check and escape from local optima (see details).
-#'  With \code{refine = "ter"}, two-effect regression proposes a joint
-#'  starting point for two effects. IBSS resumes if the proposal increases
-#'  the ELBO by more than \code{tol}.
+#' @param refine After IBSS converges, use \code{TRUE} for iterative
+#'   refinement (see details) or \code{"ter"} for two-effect refinement (TER).
+#'   In the default Gaussian model, TER updates two effects jointly using
+#'   a structured variational approximation that allows posterior correlation
+#'   between their sizes. TER accepts a converged fit if the ELBO increases
+#'   by more than \code{tol}.
 #'
 #' @param n_purity Passed as argument \code{n_purity} to
 #'   \code{\link{susie_get_cs}}.
@@ -699,13 +698,11 @@ susie_ss <- function(XtX, Xty, yty, n,
 #' @return In addition to the standard \code{"susie"} output (see
 #'   \code{\link{susie}}), the returned object may contain:
 #'
-#' \item{ter}{For \code{refine = "ter"}, \code{accepted} counts joint updates
-#'   followed by a converged fit and \code{reason} records why refinement
-#'   stopped. With reference uncertainty, TER uses a fixed covariance
-#'   estimated from the initial fit. Each converged proposal is checked
-#'   against the original reference. A rejected update preserves the last
-#'   accepted fit. The mismatch estimate and per-variable penalty describe the
-#'   initial fit. Reliability diagnostics describe the returned fit.}
+#' \item{ter}{For \code{refine = "ter"}, \code{accepted} counts accepted
+#'   refinements and \code{reason} records why the search stopped.
+#'   With reference LD uncertainty, TER fixes the residual covariance
+#'   at its initial estimate and checks each joint fit against the
+#'   original reference. Reliability diagnostics refer to the returned fit.}
 #'
 #' \item{R_finite_diagnostics}{A list of diagnostics for the
 #'   R-uncertainty correction (only present when \code{R_finite} is provided

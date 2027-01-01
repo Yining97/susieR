@@ -134,7 +134,7 @@ ser_loglik <- function(data, params, model, V, ser_stats, l = NULL, ...) {
   }
 
   ser_res <- apply_ser_lbf(model, lbf, ser_stats$shat2, l,
-                           exact_prior = params$use_NIG || isTRUE(params$pair_updates))
+                           exact_prior = params$use_NIG || identical(params$estimate_prior_method, "EM"))
 
   if (is.null(l)) return(ser_res$lbf_model)
   model <- ser_res$model

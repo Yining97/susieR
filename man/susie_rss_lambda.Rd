@@ -65,8 +65,7 @@ both.}
 
 \item{L}{Maximum number of non-zero effects in the model. If L is larger than
 the number of covariates, p, L is set to p.
-With \code{refine = "ter"} and \code{L = 1}, a second effect is added
-only if the two-effect restart improves the ELBO by more than \code{tol}.}
+With \code{L = 1}, \code{refine = "ter"} can split one effect into two.}
 
 \item{lambda}{Regularization parameter for the RSS-lambda likelihood.
 Must be supplied. \code{lambda = "estimate"} estimates lambda from
@@ -219,12 +218,12 @@ recommended value.}
 \item{r_tol}{Tolerance level for eigenvalue check of positive semidefinite
 matrix \code{XtX}.}
 
-\item{refine}{If \code{refine = TRUE}, then an additional
-iterative refinement procedure is used, after the IBSS algorithm,
-to check and escape from local optima (see details).
-With \code{refine = "ter"}, two-effect regression proposes a joint
-starting point for two effects. IBSS resumes if the proposal increases
-the ELBO by more than \code{tol}.}
+\item{refine}{After IBSS converges, use \code{TRUE} for iterative
+refinement (see details) or \code{"ter"} for two-effect refinement (TER).
+In the default Gaussian model, TER updates two effects jointly using
+a structured variational approximation that allows posterior correlation
+between their sizes. TER accepts a converged fit if the ELBO increases
+by more than \code{tol}.}
 
 \item{init_only}{Logical. If \code{TRUE}, return a list with
 \code{data} and \code{params} objects without running the IBSS

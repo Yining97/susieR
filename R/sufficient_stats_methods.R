@@ -24,6 +24,10 @@ get_var_y.ss <- function(data, ...) {
 # Functions: initialize_susie_model, initialize_fitted, validate_prior, track_ibss_fit
 # =============================================================================
 
+ss_design <- function(data) if (is.null(data$XtX)) data$X else data$XtX
+
+ss_predictor_weights <- function(data) attr(ss_design(data), "d", exact = TRUE)
+
 # Initialize SuSiE model
 #' @keywords internal
 initialize_susie_model.ss <- function(data, params, var_y, ...) {
@@ -36,20 +40,13 @@ initialize_susie_model.ss <- function(data, params, var_y, ...) {
     model <- refresh_inf_omega(data, model, var_y, tau2 = 0)
     model$tau2  <- 0
     model$theta <- rep(0, data$p)
-  } else if (params$unmappable_effects == "ash") {
-    pm <- if (!is.null(data$XtX)) data$XtX else data$X
-    model$predictor_weights <- attr(pm, "d")
-    model <- init_ash_fields(model, data$n, data$p, params$L, is_individual = FALSE)
-  } else if (params$unmappable_effects == "ash_filter_archived") {
-    pm <- if (!is.null(data$XtX)) data$XtX else data$X
-    model$predictor_weights <- attr(pm, "d")
-    model <- init_ash_fields_filter_archived(model, data$n, data$p, params$L, is_individual = FALSE)
   } else {
-    pm <- if (!is.null(data$XtX)) data$XtX else data$X
-    model$predictor_weights <- attr(pm, "d")
-
-    # Initialize NIG parameters
-    if (params$use_NIG) {
+    model$predictor_weights <- ss_predictor_weights(data)
+    if (params$unmappable_effects == "ash") {
+      model <- init_ash_fields(model, data$n, data$p, params$L, is_individual = FALSE)
+    } else if (params$unmappable_effects == "ash_filter_archived") {
+      model <- init_ash_fields_filter_archived(model, data$n, data$p, params$L, is_individual = FALSE)
+    } else if (params$use_NIG) {
       model$rv <- rep(1, params$L)
       model$marginal_loglik <- rep(as.numeric(NA), params$L)
     }
@@ -289,8 +286,7 @@ update_derived_quantities.ss <- function(data, params, model) {
 # Get column scale factors
 #' @keywords internal
 get_scale_factors.ss <- function(data, params) {
-  pm <- if (!is.null(data$XtX)) data$XtX else data$X
-  return(attr(pm, "scaled:scale"))
+  attr(ss_design(data), "scaled:scale")
 }
 
 # Get intercept
@@ -353,8 +349,7 @@ get_cs.ss <- function(data, params, model, ...) {
 # Get Variable Names
 #' @keywords internal
 get_variable_names.ss <- function(data, model, ...) {
-  pm <- if (!is.null(data$XtX)) data$XtX else data$X
-  return(assign_names(data, model, colnames(pm)))
+  assign_names(data, model, colnames(ss_design(data)))
 }
 
 # Get univariate z-score

@@ -28,11 +28,9 @@ susie_workhorse <- function(data, params) {
 
   # Decide before recursive fits reset L_greedy. Pair updates use the Gaussian ELBO.
   if (ter && is.null(params$pair_updates))
-    params$pair_updates <- params$estimate_prior_method == "EM" &&
-      params$convergence_method == "elbo" &&
+    params$pair_updates <- params$estimate_prior_method %in% c("optim", "EM") &&
       params$check_null_threshold == 0 && is.null(params$L_greedy) &&
-      inherits(data, c("individual", "ss")) && !inherits(data, "ss_mixture") &&
-      is.null(params$ter_check)
+      inherits(data, c("individual", "ss")) && !inherits(data, "ss_mixture")
 
   # Greedy-L outer loop. Saturation detected when any one slot's
   # lbf falls below greedy_lbf_cutoff (slot-invariant, single-round verdict).
@@ -86,7 +84,10 @@ susie_workhorse <- function(data, params) {
 
   # Initialize model object
   model <- ibss_initialize(data, params)
-  if (isTRUE(params$pair_updates)) model$pair <- params$model_init$pair
+  if (isTRUE(params$pair_updates) && !is.null(params$model_init$pair)) {
+    model$pair <- params$model_init$pair
+    params <- ter_params(params)
+  }
 
   # Initialize ELBO & tracking
   elbo     <- rep(as.numeric(NA), params$max_iter + 1)
@@ -164,11 +165,12 @@ susie_workhorse <- function(data, params) {
         accepted <- accepted + 1L
         saved <- NULL
       }
+      if (params$pair_updates) params <- ter_params(params)
       proposal <- propose_ter_refinement(data, params, model)
       if (is.null(proposal)) break
       trial <- proposal$trial
-      value <- ter_objective(data, params, trial)
-      if (!is.finite(value)) {
+      value <- if (is.null(trial)) -Inf else ter_objective(data, params, trial)
+      if (!is.finite(value) || !is.finite(proposal$margin)) {
         reason <- "nonfinite"
         break
       }
@@ -237,6 +239,13 @@ susie_workhorse <- function(data, params) {
   }
 
   return(model)
+}
+
+# A new or resumed pair uses the same Gaussian objective.
+ter_params <- function(params) {
+  params$estimate_prior_method <- "EM"
+  params$convergence_method <- "elbo"
+  params
 }
 
 # Reject an infinite trial objective without masking unrelated errors.

@@ -161,6 +161,7 @@ initialize_pair <- function(data, model, rows) {
   g <- pair_product(data, model$alpha[b, ] * ub)
   ua <- sd(a) * ifelse(g > 0, -1, 1)
   r <- -sum(model$alpha[a, ] * ua * g) / s
+  if (!is.finite(r) || r >= 1) return(NULL)
   u <- rbind(ua, ub) / sqrt(1 - r^2)
   model$pair <- list(rows = rows, u = u, rho = r, cross = -s * r^2 / (1 - r^2))
   model <- set_effect_scale(model, a, u[1, ])
@@ -174,6 +175,7 @@ pair_margin <- function(data, model, rows, cost) {
   s <- model$sigma2
   correction <- function(p) if (is.null(p)) 0 else pair_entropy(p$rho) - p$cross / s
   alt <- initialize_pair(data, model, rows)
+  if (is.null(alt)) return(Inf)
   change <- sum(cost - ter_row_cost(alt, rows, model$predictor_weights, s))
   max(0, change + correction(alt$pair) - correction(model$pair))
 }

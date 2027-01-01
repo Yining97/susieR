@@ -327,7 +327,7 @@ estimate_lambda_bias <- function(r, s, sigma2, R_finite_B, method,
 
 # D^2 = diag(X'X) converts cross-products to LD score coordinates.
 rss_score_d2 <- function(data) {
-  d <- attr(if (is.null(data$X)) data$XtX else data$X, "d", exact = TRUE)
+  d <- ss_predictor_weights(data)
   if (is.null(d)) return(if (is.null(data$nm1)) data$n - 1 else data$nm1)
   d[d == 0] <- 1
   d
@@ -867,7 +867,7 @@ rss_ter_check <- function(data, params, model, diagnostics) {
                                (data$Xty - model$XtXr) / sqrt(rss_score_d2(data)))
   model$sets <- get_cs(data, params, model)
   model$R_finite_diagnostics <- diagnostics
-  model$predictor_weights <- attr(if (is.null(data$X)) data$XtX else data$X, "d")
+  model$predictor_weights <- ss_predictor_weights(data)
   model$lambda_bias <- diagnostics$lambda_bias
   for (l in model$sets$cs_index) {
     model <- compute_residuals(data, params, model, l)
