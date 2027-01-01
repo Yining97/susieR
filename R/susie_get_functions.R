@@ -231,35 +231,32 @@ susie_get_posterior_samples <- function(susie_fit, num_samples) {
   )
 
   pip <- susie_fit$alpha
-  L <- nrow(pip)
   num_snps <- ncol(pip)
   b_samples <- matrix(as.numeric(NA), num_snps, num_samples)
   gamma_samples <- matrix(as.numeric(NA), num_snps, num_samples)
   pair <- susie_fit$pair
+  component <- match(seq_len(nrow(pip)), pair$rows, 0L)
   if (!is.null(pair)) pair$u <- sweep(pair$u, 2, scale, "/")
   for (sample_i in 1:num_samples) {
-    b <- 0
+    b <- numeric(num_snps)
     if (length(include_idx) > 0) {
       if (!is.null(pair)) {
         z <- rnorm(2)
         z[2] <- pair$rho * z[1] + sqrt(1 - pair$rho^2) * z[2]
       }
       for (l in include_idx) {
-        gamma_l <- rmultinom(1, 1, pip[l, ])
-        j <- which(gamma_l != 0)
-        k <- match(l, pair$rows, 0L)
+        j <- which.max(rmultinom(1, 1, pip[l, ]))
+        k <- component[l]
         if (k) {
           effect_size <- posterior_mean[l, j] + pair$u[k, j] * z[k]
         } else if (!is.null(susie_fit$nig))
           effect_size <- posterior_mean[l, j] +
-            sqrt(susie_fit$nig$scale2[l, j]) /
-              assume_unit_scale(susie_fit$X_column_scale_factors)[j] *
-              stats::rt(1, df = 2 * susie_fit$nig$shape[l])
+            sqrt(susie_fit$nig$scale2[l, j]) / scale[j] *
+            stats::rt(1, df = 2 * susie_fit$nig$shape[l])
         else
           effect_size <- rnorm(1, mean = posterior_mean[l, j],
                                sd = posterior_sd[l, j])
-        b_l <- gamma_l * effect_size
-        b <- b + b_l
+        b[j] <- b[j] + effect_size
       }
     }
     b_samples[, sample_i] <- b

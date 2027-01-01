@@ -74,11 +74,11 @@ ter_row_cost <- function(model, rows, d, s) {
 # Propose a joint start for two effects and update each by SER.
 propose_ter_refinement <- function(data, params, model) {
   stats <- compute_ter_statistics(data, model)
-  d <- stats$design$d
+  design <- stats$design
   r <- stats$r
   s <- stats$s
   lp <- log(model$pi)
-  lp[d <= 0] <- -Inf
+  lp[design$d <= 0] <- -Inf
   if (!length(model$V) || sum(is.finite(lp)) < 2L) return(NULL)
 
   active <- sum(model$V > 0)
@@ -88,21 +88,21 @@ propose_ter_refinement <- function(data, params, model) {
   # Two empty rows suffice to represent all distinct partial residuals.
   rows <- head(order(model$V, decreasing = TRUE), active + 2L)
   B <- model$alpha[rows, ] * model$mu[rows, ]
-  if (!is.null(stats$design$G)) {
-    F <- B %*% stats$design$G
-  } else if (length(stats$design$center)) {
+  if (!is.null(design$G)) {
+    F <- B %*% design$G
+  } else if (length(design$center)) {
     Y <- compute_MXt(B, data$X)
     F <- as.matrix(Y %*% data$X)
-    F <- sweep(F - tcrossprod(rowSums(Y), stats$design$center),
+    F <- sweep(F - tcrossprod(rowSums(Y), design$center),
                2, attr(data$X, "scaled:scale"), "/")
   } else F <- compute_BR(data, B)
 
   # Rank the starts by the independent-row score. Check the joint ELBO afterwards.
-  cost <- ter_row_cost(model, rows, d, s)
+  cost <- ter_row_cost(model, rows, design$d, s)
   gram <- tcrossprod(B, F)
   term <- (drop(B %*% r) + diag(gram)) / s - cost
   old <- outer(term, term, "+") + gram / s
-  q <- ter_search_cpp(stats$design, r, t(F), old, lp, s, active)
+  q <- ter_search_cpp(design, r, t(F), old, lp, s, active)
   if (!length(q)) return(NULL)
 
   # Only the partner needs a point start. The first SER removes row a itself.
@@ -123,8 +123,8 @@ propose_ter_refinement <- function(data, params, model) {
   model <- update_fitted_values(data, params, model, b)
   for (l in rows) model <- single_effect_update(data, params, model, l)
   # Only the original fixed designs use the bounded second-pass scan.
-  if (is.null(stats$design$key)) stats$design$bounds <- q$bounds
-  model$runtime$ter <- stats$design
+  if (is.null(design$key)) design$bounds <- q$bounds
+  model$runtime$ter <- design
 
   if (params$pair_updates && all(model$V[rows] > 0))
     model <- initialize_pair(data, model, rows)
@@ -147,7 +147,7 @@ set_effect_scale <- function(model, l, u, mu2 = model$mu[l, ]^2 + u^2) {
   V <- model$V[l]
   j <- a > 0
   model$mu2[l, ] <- mu2
-  kl <- (model$mu2[l, j] / V - 1 - log(u[j]^2 / V)) / 2
+  kl <- (mu2[j] / V - 1 - log(u[j]^2 / V)) / 2
   model$KL[l] <- sum(a[j] * (log(a[j]) - log(model$pi[j]) + kl))
   model
 }
@@ -182,10 +182,10 @@ pair_margin <- function(data, model, rows, cost) {
 paired_effect_regression <- function(data, params, model, l) {
   p <- model$pair
   k <- match(l, p$rows)
-  b <- p$rows[3 - k]
+  other <- 3L - k
   V <- model$V[l]
   s <- model$sigma2
-  t <- pair_product(data, model$alpha[b, ] * p$u[3 - k, ]) / s
+  t <- pair_product(data, model$alpha[p$rows[other], ] * p$u[other, ]) / s
   w <- 1 / (1 / V + model$predictor_weights / s)
   score <- model$residuals / s
   mu <- w * score
