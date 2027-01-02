@@ -34,9 +34,7 @@ single_effect_regression <- function(data, params, model, l) {
 
     posterior <- function(model, V) {
       model <- loglik(data, params, model, V, ser_stats, l)
-      if (fixed_design(data))
-        calculate_posterior_moments(data, params, model, V, l, ser_stats = ser_stats)
-      else calculate_posterior_moments(data, params, model, V, l)
+      calculate_posterior_moments(data, params, model, V, l, ser_stats = ser_stats)
     }
     model <- posterior(model, V)
     model <- compute_kl(data, params, model, l)
@@ -145,19 +143,20 @@ loglik.ss <- loglik.individual <- ser_loglik
 #'
 #' @keywords internal
 #' @noRd
-gaussian_ser_lbf <- function(betahat, shat2, V) {
-  gaussian_ser_evaluator(betahat, shat2)(V)
+gaussian_ser_lbf <- function(betahat, shat2, V, b2 = betahat^2) {
+  gaussian_ser_evaluator(betahat, shat2, b2 = b2)(V)
 }
 
 # Columns are independent Gaussian directions within one mixture component.
 sum_directions <- function(x) if (is.matrix(x)) rowSums(x) else x
 
 # With prior weights, return the mixture log BF.
-gaussian_ser_evaluator <- function(betahat, shat2, prior_weights = NULL) {
+gaussian_ser_evaluator <- function(betahat, shat2, prior_weights = NULL,
+                                   b2 = betahat^2) {
   s <- shat2
-  missing <- !is.finite(betahat) | !is.finite(shat2)
+  missing <- !is.finite(b2) | !is.finite(shat2)
   s[s <= 0] <- .Machine$double.eps
-  z2 <- betahat^2 / s
+  z2 <- b2 / s
   if (!is.null(prior_weights)) {
     log_pi <- log(prior_weights)
     if (isTRUE(all(s == s[1L]))) s <- s[1L]
@@ -336,16 +335,16 @@ select_prior_variance <- function(V, V_init, score, check_null_threshold) {
 }
 
 optimize_gaussian_prior_variance <- function(betahat, shat2, pi, V_init, method,
-                                             check_null_threshold = 0) {
-  score <- gaussian_ser_evaluator(betahat, shat2, pi)
+                                             check_null_threshold = 0,
+                                             b2 = betahat^2) {
+  score <- gaussian_ser_evaluator(betahat, shat2, pi, b2)
   if (method == "simple")
     return(select_prior_variance(V_init, V_init, score, check_null_threshold))
 
   # Zero eigenvalues and null components contribute no information about V.
-  active <- pi > 0 & is.finite(betahat) & is.finite(shat2)
+  active <- pi > 0 & is.finite(b2) & is.finite(shat2)
   s <- shat2
   s[s <= 0] <- .Machine$double.eps
-  b2 <- betahat^2
   s[!active] <- Inf
   b2[!active] <- 0
   # Each directional BF decreases beyond its own mode.
@@ -477,8 +476,9 @@ optimize_prior_variance.default <- function(data, params, model, ser_stats,
     # Multivariate SER supplies the same statistics in its rotated basis.
     g <- if (is.null(ser_stats$gaussian)) ser_stats else ser_stats$gaussian
     weights <- if (is.null(g$weights)) model$pi else g$weights
+    b2 <- if (is.null(g$b2)) g$betahat^2 else g$b2
     V <- optimize_gaussian_prior_variance(g$betahat, g$shat2, weights, V_init,
-                                          method, params$check_null_threshold)
+                                          method, params$check_null_threshold, b2)
   }
 
   if (nig && score(V) <= params$check_null_threshold)

@@ -359,7 +359,8 @@ susie_get_cs <- function(res, X = NULL, Xcorr = NULL, coverage = 0.95,
   # FIXME: see issue 21
   # https://github.com/stephenslab/susieR/issues/21
   if (dedup) {
-    include_idx <- include_idx * (!duplicated(cs))
+    keep <- which(as.logical(include_idx))
+    include_idx[keep] <- !duplicated(cs[keep])
   }
   include_idx <- as.logical(include_idx)
   if (sum(include_idx) == 0) {

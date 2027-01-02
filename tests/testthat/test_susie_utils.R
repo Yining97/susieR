@@ -1068,6 +1068,16 @@ test_that("compute_theta_blup computes BLUP coefficients", {
   expect_true(all(abs(as.vector(compute_theta_blup(data, model))) < 1e-10))
 })
 
+test_that("row posterior weights agree with separate SER updates", {
+  x <- rbind(c(-Inf, 1000, 998), c(-500, -Inf, -500))
+  post <- compute_posterior_weights(x, by_row = TRUE)
+  for (i in 1:2) {
+    ref <- compute_posterior_weights(x[i, ])
+    expect_identical(post$alpha[i, ], ref$alpha)
+    expect_identical(post$lbf_model[i], ref$lbf_model)
+  }
+})
+
 test_that("compute_posterior_weights returns valid alpha summing to 1", {
   set.seed(42)
   p <- 100
@@ -1432,6 +1442,12 @@ test_that("compute_elbo_inf computes finite negative ELBO for infinitesimal mode
 })
 
 # ---- Credible sets & post-processing ----
+
+test_that("CS coverage must be attainable on real variables", {
+  x <- c(.80, .10, .03, .02, .02)
+  expect_equal(in_CS_x(x, .95), c(1, 1, 1, 1, 0))
+  expect_equal(in_CS_x(x, .99), numeric(5))
+})
 
 test_that("n_in_CS_x counts variables in credible set", {
   x <- c(0.5, 0.3, 0.1, 0.05, 0.03, 0.02)

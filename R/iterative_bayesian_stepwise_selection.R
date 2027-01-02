@@ -381,8 +381,10 @@ ibss_finalize <- function(data, params, model, elbo = NULL, iter = NA_integer_,
   model$fitted                 <- get_fitted(data, params, model)
 
   # Posterior Inclusion Probabilities, credible sets, z-scores
-  model$sets <- get_cs(data, params, model)
-  model$pip  <- susie_get_pip(model, prior_tol = params$prior_tol)
+  # A mixture prior may assign a selected variable to a point mass at zero.
+  inclusion <- if (is.null(params$inclusion_model)) model else params$inclusion_model(model)
+  model$sets <- get_cs(data, params, inclusion)
+  model$pip  <- susie_get_pip(inclusion, prior_tol = params$prior_tol)
   model$z    <- get_zscore(data, params, model)
 
   # Assign Variable Names

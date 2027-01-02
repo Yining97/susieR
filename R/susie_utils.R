@@ -290,6 +290,7 @@ check_alpha_pip_cycle_convergence <- function(data, params, model) {
   alpha_pip <- function(alpha) {
     tmp <- model
     tmp$alpha <- alpha
+    if (!is.null(params$inclusion_model)) tmp <- params$inclusion_model(tmp)
     if (inherits(tmp, "susie"))
       susie_get_pip(tmp, prior_tol = prior_tol)
     else
@@ -1242,12 +1243,13 @@ compute_theta_blup <- function(data, model) {
   model$tau2 * XtOmegar
 }
 
-# Compute alpha and lbf for each effect
+# Normalize log weights jointly, or independently for each row.
+#' @importFrom matrixStats rowMaxs
 #' @keywords internal
-compute_posterior_weights <- function(lpo, log_only = FALSE) {
-  m <- max(lpo)
+compute_posterior_weights <- function(lpo, log_only = FALSE, by_row = FALSE) {
+  m <- if (by_row) rowMaxs(lpo) else max(lpo)
   w <- exp(lpo - m)
-  total <- sum(w)
+  total <- if (by_row) rowSums(w) else sum(w)
   lbf <- log(total) + m
   if (log_only) return(lbf)
   list(alpha = w / total, lbf_model = lbf)
@@ -2515,8 +2517,13 @@ n_in_CS_x <- function(x, coverage = 0.9) {
 #' @keywords internal
 in_CS_x <- function(x, coverage = 0.9) {
   n <- n_in_CS_x(x, coverage)
-  o <- order(x, decreasing = TRUE)
   result <- rep(0, length(x))
+  # A point mass at zero can leave less than coverage on real variables.
+  if (n > length(x)) {
+    if (sum(x) < coverage - .Machine$double.eps) return(result)
+    n <- length(x)
+  }
+  o <- order(x, decreasing = TRUE)
   result[o[1:n]] <- 1
   return(result)
 }
