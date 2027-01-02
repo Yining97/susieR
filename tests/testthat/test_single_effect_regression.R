@@ -220,19 +220,25 @@ test_that("gaussian_ser_posterior_e_loglik ignores non-finite shat2 entries", {
   expect_equal(e_full, e_first, tolerance = 1e-8)
 })
 
-# ---- optimize_scalar_prior_variance ----
-
-test_that("scalar variance search checks the current V and the null in original units", {
+test_that("Gaussian variance estimates respect the initial value and null threshold", {
+  expect_identical(select_prior_variance(1, 2, function(v) -(v - 2)^2, 0), 2)
   for (method in c("optim", "uniroot")) {
-    fit <- function(f, v = 1, threshold = 0)
-      optimize_scalar_prior_variance(v, method, f, 4, threshold)
-    expect_equal(fit(function(v) -(v - 2)^2), 2, tolerance = 1e-4)
-    expect_identical(fit(function(v) -(v - 2)^2, threshold = 5), 0)
-    expect_identical(fit(function(v) -v), 0)
-    expect_identical(fit(function(v) -(v - 1e10)^2, 1e10), 1e10)
+    fit <- function(b, threshold = 0)
+      optimize_gaussian_prior_variance(b, 2, 1, 1, method, threshold)
+    expect_identical(fit(2), 2)
+    expect_identical(fit(2, threshold = 1), 0)
+    expect_identical(fit(0), 0)
   }
-  expect_error(optimize_scalar_prior_variance(1, "bogus", identity, 1),
-               "Invalid option for estimate_prior_method")
+})
+
+test_that("uniroot sums directions before mixing and ignores null directions", {
+  # Isotropic covariance: the optimum is mean(b^2) - s, not max(b^2) - s.
+  b <- rbind(c(3, 1, 0), c(0, 0, 0), c(100, 100, 0))
+  s <- rbind(c(1, 1, Inf), rep(Inf, 3), rep(1, 3))
+  V <- optimize_gaussian_prior_variance(b, s, c(.7, .3, 0), 1, "uniroot")
+  expect_equal(V, 4, tolerance = .Machine$double.eps)
+  expect_identical(optimize_gaussian_prior_variance(b, s, c(.7, .3, 0), 1,
+                                                    "uniroot", 10), 0)
 })
 
 test_that("a constant response with known residual variance has no active effects", {
