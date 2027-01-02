@@ -176,7 +176,7 @@ test_that("compute_residuals.rss_lambda computes correct residuals", {
   expect_equal(model$residual_variance, 1)
 })
 
-test_that("compute_ser_statistics.rss_lambda computes shat2 and optim params", {
+test_that("compute_ser_statistics.rss_lambda computes betahat and shat2", {
   dat <- setup_rss_lambda_data(seed = 6)
 
   result <- rss_lambda_constructor(
@@ -196,13 +196,9 @@ test_that("compute_ser_statistics.rss_lambda computes shat2 and optim params", {
   ser_stats <- compute_ser_statistics.rss_lambda(data, params, model, l = 1)
 
   expect_type(ser_stats, "list")
-  expect_true("shat2" %in% names(ser_stats))
-  expect_true("optim_init" %in% names(ser_stats))
-  expect_true("optim_bounds" %in% names(ser_stats))
-  expect_true("optim_scale" %in% names(ser_stats))
+  expect_named(ser_stats, c("betahat", "shat2"))
   expect_length(ser_stats$shat2, dat$p)
   expect_true(all(ser_stats$shat2 > 0))
-  expect_equal(ser_stats$optim_scale, "log")
 })
 
 test_that("SER_posterior_e_loglik.rss_lambda computes expected log-likelihood", {
@@ -340,33 +336,6 @@ test_that("loglik.rss_lambda computes log Bayes factors with valid posterior", {
   expect_equal(sum(model$alpha[l, ]), 1, tolerance = 1e-10)
   expect_true(is.numeric(model$lbf[l]))
   expect_true(is.finite(model$lbf[l]))
-})
-
-test_that("neg_loglik.rss_lambda returns finite negative log-likelihood", {
-  dat <- setup_rss_lambda_data(seed = 26)
-
-  result <- rss_lambda_constructor(
-    z = dat$z,
-    R = dat$R,
-    lambda = dat$lambda,
-    n = dat$n
-  )
-
-  data <- result$data
-  params <- list(L = 5, scaled_prior_variance = 0.2, residual_variance = 1.0,
-                 prior_weights = rep(1/dat$p, dat$p))
-  var_y <- get_var_y.rss_lambda(data)
-  model <- initialize_susie_model.rss_lambda(data, params, var_y)
-  model$Rz <- as.vector(data$R %*% colSums(model$alpha * model$mu))
-  model <- compute_residuals.rss_lambda(data, params, model, l = 1)
-
-  V_param <- log(1.0)
-  ser_stats <- compute_ser_statistics.rss_lambda(data, params, model, l = 1)
-  neg_ll <- neg_loglik.rss_lambda(data, params, model, V_param, ser_stats)
-
-  expect_type(neg_ll, "double")
-  expect_length(neg_ll, 1)
-  expect_true(is.finite(neg_ll))
 })
 
 test_that("get_ER2.rss_lambda returns non-negative finite scalar", {

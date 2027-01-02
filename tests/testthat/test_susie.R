@@ -296,7 +296,7 @@ test_that("susie estimate_prior_method options all produce valid ELBO-monotone f
   set.seed(19)
   dat <- simulate_regression(n = 100, p = 50, k = 3)
 
-  for (method in c("optim", "EM", "simple")) {
+  for (method in c("optim", "uniroot", "EM", "simple")) {
     fit <- susie(dat$X, dat$y, L = 5, estimate_prior_method = method, verbose = FALSE)
     expect_true(all(diff(fit$elbo) > -1e-6), info = paste("method =", method))
     expect_true(all(fit$V >= 0),             info = paste("method =", method))

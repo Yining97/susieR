@@ -34,14 +34,13 @@
 #'   The weights are normalized internally.
 #' @param null_weight Prior probability of no effect. If nonzero, a null
 #'   variable is appended with zero effect.
-#' @param estimate_prior_method Method used for the single prior variance.
-#'   \code{"optim"} optimizes the one-effect marginal likelihood;
-#'   \code{"simple"} uses the supplied prior variance and applies the
-#'   null-threshold check.
+#' @param estimate_prior_method \code{"optim"} (default, Brent),
+#'   \code{"uniroot"} (search multiple peaks using derivatives), or
+#'   \code{"simple"} (compare the supplied variance with zero).
 #' @param check_null_threshold If the log-likelihood at prior variance zero is
 #'   within this amount of the selected prior variance, set the prior variance
 #'   to zero.
-#' @param prior_tol Prior-variance tolerance used by \code{\link{susie_get_pip}}.
+#' @param prior_tol Scaled prior-variance cutoff for PIPs and credible sets.
 #' @param coverage Coverage for credible-set construction. If \code{NULL},
 #'   credible sets are not constructed and no no-LD hint is emitted.
 #' @param ethres Effective-number threshold passed to
@@ -59,7 +58,7 @@ susie_ser <- function(z = NULL, bhat = NULL, shat = NULL, n = NULL,
                       scaled_prior_variance = 0.2,
                       prior_weights = NULL,
                       null_weight = 0,
-                      estimate_prior_method = c("optim", "simple"),
+                      estimate_prior_method = c("optim", "uniroot", "simple"),
                       check_null_threshold = 0,
                       prior_tol = 1e-9,
                       coverage = 0.95,
@@ -100,22 +99,11 @@ susie_ser <- function(z = NULL, bhat = NULL, shat = NULL, n = NULL,
 
   model <- initialize_ser_model(prior_weights, input$V_init,
                                 input$sigma2, nw$null_weight)
-  V <- model$V[1]
-
-  lbf_model <- gaussian_ser_evaluator(betahat, shat2, model$pi)
-
-  V <- optimize_scalar_prior_variance(
-    V_init = V,
-    estimate_prior_method = estimate_prior_method,
-    neg_loglik_fn = function(logV) -lbf_model(exp(logV)),
-    loglik_fn = lbf_model,
-    optim_init = log(max(c(betahat^2 - shat2, 1), na.rm = TRUE)),
-    optim_bounds = c(-30, 15),
-    optim_scale = "log",
-    check_null_threshold = check_null_threshold)
+  V <- optimize_gaussian_prior_variance(betahat, shat2, model$pi, model$V,
+                                        estimate_prior_method, check_null_threshold)
 
   lbf <- gaussian_ser_lbf(betahat, shat2, V)
-  model <- apply_ser_lbf(model, lbf, shat2, l = 1L)$model
+  model <- apply_ser_lbf(model, lbf, l = 1L)$model
   model <- store_ser_moments(model, 1L,
                              gaussian_ser_moments(betahat, shat2, V))
   model$V[1] <- V
@@ -136,7 +124,8 @@ susie_ser <- function(z = NULL, bhat = NULL, shat = NULL, n = NULL,
   model$null_index <- if (nw$add_null) length(betahat) else 0L
   class(model) <- "susie"
 
-  model$pip <- susie_get_pip(model, prior_tol = prior_tol)
+  model$prior_tol <- prior_tol
+  model$pip <- susie_get_pip(model)
 
   if (!is.null(coverage)) {
     model$sets <- suppressMessages(
@@ -207,9 +196,12 @@ prepare_ser_summary <- function(z, bhat, shat, n, var_y,
   if (is.null(variable_names))
     variable_names <- rep("", length(z))
 
-  list(betahat = working$ser_betahat, shat2 = working$ser_shat2,
-       sigma2 = working$ser_sigma2, V_init = working$ser_V_init,
-       scale_factors = working$ser_scale_factors, z = z_unadjusted,
+  d <- working$n - 1
+  sigma2 <- working$yty / d
+  csd <- working$scale_factors
+  list(betahat = (1 / d) * working$Xty, shat2 = rep(sigma2 / d, length(z)),
+       sigma2 = sigma2, V_init = working$scaled_prior_variance * sigma2,
+       scale_factors = if (is.null(csd)) rep(1, length(z)) else csd, z = z_unadjusted,
        pve_adjustment = pve_adjustment,
        variable_names = variable_names)
 }
@@ -222,6 +214,7 @@ initialize_ser_model <- function(prior_weights, V, sigma2, null_weight) {
        mu           = matrix(0, 1L, p),
        mu2          = matrix(0, 1L, p),
        V            = V,
+       prior_scale  = sigma2,
        KL           = NA_real_,
        lbf          = NA_real_,
        lbf_variable = matrix(NA_real_, 1L, p),

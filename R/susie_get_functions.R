@@ -31,9 +31,8 @@
 #' regression coefficients of the fitted susie model. Note this is not
 #' interchangeable with \code{coef}: \code{coef} sums over all \code{L}
 #' single-effect rows and prepends an intercept, whereas
-#' \code{susie_get_posterior_mean} first drops effects with estimated prior
-#' variance \eqn{\le} \code{prior_tol}. The two agree on a converged fit and
-#' can differ otherwise.
+#' \code{susie_get_posterior_mean} first drops effects with scaled prior
+#' variance \eqn{\le} \code{prior_tol}.
 #'
 #' \code{susie_get_posterior_sd} returns the posterior standard
 #' deviation for coefficients of the fitted susie model.
@@ -110,17 +109,19 @@ susie_get_objective <- function(res, last_only = TRUE, warning_tol = 1e-6) {
   }
 }
 
+included_effects <- function(res, prior_tol = NULL) {
+  if (!is.numeric(res$V)) return(rep(TRUE, nrow(res$alpha)))
+  if (is.null(prior_tol)) prior_tol <- res$prior_tol
+  if (is.null(prior_tol)) prior_tol <- 1e-9
+  res$V > prior_tol * prior_variance_scale(res)
+}
+
 #' @rdname susie_get_methods
 #'
 #' @export
 #'
-susie_get_posterior_mean <- function(res, prior_tol = 1e-9) {
-  # Drop the single-effects with estimated prior of zero.
-  if (is.numeric(res$V)) {
-    include_idx <- which(res$V > prior_tol)
-  } else {
-    include_idx <- 1:nrow(res$alpha)
-  }
+susie_get_posterior_mean <- function(res, prior_tol = NULL) {
+  include_idx <- which(included_effects(res, prior_tol))
 
   # Now extract relevant rows from alpha matrix (slot-weighted, as in coef()).
   if (length(include_idx) > 0) {
@@ -136,13 +137,8 @@ susie_get_posterior_mean <- function(res, prior_tol = 1e-9) {
 #'
 #' @export
 #'
-susie_get_posterior_sd <- function(res, prior_tol = 1e-9) {
-  # Drop the single-effects with estimated prior of zero.
-  if (is.numeric(res$V)) {
-    include_idx <- which(res$V > prior_tol)
-  } else {
-    include_idx <- 1:nrow(res$alpha)
-  }
+susie_get_posterior_sd <- function(res, prior_tol = NULL) {
+  include_idx <- which(included_effects(res, prior_tol))
 
   # Now extract relevant rows from alpha matrix. A slot active with
   # probability c contributes c*E[b^2] - (c*E[b])^2 to the variance.
@@ -216,12 +212,7 @@ susie_get_lfsr <- function(res) {
 #' @export
 #'
 susie_get_posterior_samples <- function(susie_fit, num_samples) {
-  # Remove effects having estimated prior variance equals zero.
-  if (is.numeric(susie_fit$V)) {
-    include_idx <- which(susie_fit$V > 1e-9)
-  } else {
-    include_idx <- 1:nrow(susie_fit$alpha)
-  }
+  include_idx <- which(included_effects(susie_fit))
 
   scale <- assume_unit_scale(susie_fit$X_column_scale_factors)
   posterior_mean <- sweep(susie_fit$mu, 2, scale, "/")
@@ -347,9 +338,8 @@ susie_get_cs <- function(res, X = NULL, Xcorr = NULL, coverage = 0.95,
   }
 
   null_index <- 0
-  include_idx <- rep(TRUE, nrow(res$alpha))
+  include_idx <- included_effects(res)
   if (!is.null(res$null_index)) null_index <- res$null_index
-  if (is.numeric(res$V)) include_idx <- res$V > 1e-9
   
   # L x P binary matrix
   status <- in_CS(res$alpha, coverage)
@@ -649,24 +639,19 @@ get_cs_correlation <- function(model, X = NULL, Xcorr = NULL, max = FALSE) {
 #' @param prune_by_cs Whether or not to ignore single effects not in
 #'   a reported CS when calculating PIP.
 #'
-#' @param prior_tol Filter out effects having estimated prior variance
-#'   smaller than this threshold.
+#' @param prior_tol Exclude effects with scaled prior variance at or
+#'   below this threshold. By default use the fitted model's threshold.
 #'
 #' @export
 #'
-susie_get_pip <- function(res, prune_by_cs = FALSE, prior_tol = 1e-9) {
+susie_get_pip <- function(res, prune_by_cs = FALSE, prior_tol = NULL) {
   if (inherits(res, "susie")) {
     # Drop null weight columns.
     if (!is.null(res$null_index) && res$null_index > 0) {
       res$alpha <- res$alpha[, -res$null_index, drop = FALSE]
     }
 
-    # Drop the single-effects with estimated prior of zero.
-    if (is.numeric(res$V)) {
-      include_idx <- which(res$V > prior_tol)
-    } else {
-      include_idx <- 1:nrow(res$alpha)
-    }
+    include_idx <- which(included_effects(res, prior_tol))
 
     # Only consider variables in reported CS.
     # This is not what we do in the SuSiE paper.

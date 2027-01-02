@@ -467,7 +467,7 @@ test_that("run_refine accepts a strictly higher-ELBO candidate when the greedy f
   # A decoy predictor correlated with the sum of the two causal variables traps
   # greedy IBSS in a worse local optimum; refinement escapes it, so refine = TRUE
   # ends at a STRICTLY higher ELBO than refine = FALSE (the accept-candidate path).
-  set.seed(14)
+  set.seed(11)
   n  <- 200
   s1 <- rnorm(n); s2 <- rnorm(n)
   decoy <- 0.7 * s1 + 0.7 * s2 + rnorm(n) * 0.25
@@ -478,6 +478,8 @@ test_that("run_refine accepts a strictly higher-ELBO candidate when the greedy f
   fit_refine   <- suppressWarnings(susie(X, y, L = 3, refine = TRUE,  verbose = FALSE))
 
   expect_s3_class(fit_refine, "susie")
+  expect_gt(fit_norefine$pip["decoy"], 0.95)
+  expect_lt(fit_refine$pip["decoy"], 0.05)
   expect_gt(susie_get_objective(fit_refine),
             susie_get_objective(fit_norefine) + 1e-6)
 })

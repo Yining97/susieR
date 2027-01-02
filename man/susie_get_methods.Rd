@@ -16,9 +16,9 @@
 \usage{
 susie_get_objective(res, last_only = TRUE, warning_tol = 1e-06)
 
-susie_get_posterior_mean(res, prior_tol = 1e-09)
+susie_get_posterior_mean(res, prior_tol = NULL)
 
-susie_get_posterior_sd(res, prior_tol = 1e-09)
+susie_get_posterior_sd(res, prior_tol = NULL)
 
 susie_get_niter(res)
 
@@ -46,7 +46,7 @@ susie_get_cs(
 
 susie_get_cs_attainable(res, coverage = 0.95, ethres = NULL, ...)
 
-susie_get_pip(res, prune_by_cs = FALSE, prior_tol = 1e-09)
+susie_get_pip(res, prune_by_cs = FALSE, prior_tol = NULL)
 }
 \arguments{
 \item{res}{A susie fit, typically an output from
@@ -61,8 +61,8 @@ only.}
 \item{warning_tol}{Warn if ELBO is decreasing by this
 tolerance level.}
 
-\item{prior_tol}{Filter out effects having estimated prior variance
-smaller than this threshold.}
+\item{prior_tol}{Exclude effects with scaled prior variance at or
+below this threshold. By default use the fitted model's threshold.}
 
 \item{susie_fit}{A susie fit, an output from \code{\link{susie}}.}
 
@@ -145,9 +145,8 @@ prior variance parameters (variance ratios for NIG fits).
 regression coefficients of the fitted susie model. Note this is not
 interchangeable with \code{coef}: \code{coef} sums over all \code{L}
 single-effect rows and prepends an intercept, whereas
-\code{susie_get_posterior_mean} first drops effects with estimated prior
-variance \eqn{\le} \code{prior_tol}. The two agree on a converged fit and
-can differ otherwise.
+\code{susie_get_posterior_mean} first drops effects with scaled prior
+variance \eqn{\le} \code{prior_tol}.
 
 \code{susie_get_posterior_sd} returns the posterior standard
 deviation for coefficients of the fitted susie model.

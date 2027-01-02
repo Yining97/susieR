@@ -123,45 +123,23 @@ summary_stats_working_quantities <- function(z, n = NULL, shat = NULL,
                                              pve_adjustment = NULL,
                                              prior_variance = 50,
                                              scaled_prior_variance = 0.2) {
-  p <- length(z)
-
   if (is.null(n)) {
-    return(list(path = "z_only", n = 2, Xty = z, yty = 1,
-                scaled_prior_variance = prior_variance,
-                ser_betahat = z, ser_shat2 = rep(1, p), ser_sigma2 = 1,
-                ser_V_init = prior_variance,
-                ser_scale_factors = rep(1, p)))
+    n <- 2
+    var_y <- 1
+    shat <- NULL
+    scaled_prior_variance <- prior_variance
   }
 
-  nm1 <- n - 1
-  yty <- nm1 * if (!is.null(var_y)) var_y else 1
-  y_var <- yty / nm1
-
+  # For standardized predictors, X'y = sqrt(y'y) * adjusted z.
+  yty <- (n - 1) * if (is.null(var_y)) 1 else var_y
+  scale_factors <- NULL
   if (!is.null(shat) && !is.null(var_y)) {
     if (is.null(pve_adjustment))
       stop("PVE adjustment is required with shat and var_y.")
-    XtXdiag <- var_y * pve_adjustment / (shat^2)
-    Xty <- z * sqrt(pve_adjustment) * var_y / shat
-    scale_factors <- sqrt(XtXdiag / nm1)
-    ser_betahat <- (1 / nm1) * (Xty / scale_factors)
-    return(list(path = "original_scale", n = n, Xty = z *
-                  sqrt(pve_adjustment) * var_y / shat,
-                yty = yty, scaled_prior_variance = scaled_prior_variance,
-                XtXdiag = XtXdiag,
-                ser_betahat = ser_betahat,
-                ser_shat2 = rep(y_var / nm1, p), ser_sigma2 = y_var,
-                ser_V_init = scaled_prior_variance * y_var,
-                ser_scale_factors = scale_factors))
+    scale_factors <- sqrt(var_y * pve_adjustment / (shat^2) / (n - 1))
   }
-
-  Xty <- sqrt(nm1) * z
-  list(path = "standardized_scale", n = n, Xty = Xty,
-       yty = yty, scaled_prior_variance = scaled_prior_variance,
-       XtX_multiplier = nm1, X_multiplier = sqrt(nm1),
-       ser_betahat = (1 / nm1) * Xty,
-       ser_shat2 = rep(y_var / nm1, p),
-       ser_sigma2 = y_var, ser_V_init = scaled_prior_variance * y_var,
-       ser_scale_factors = rep(1, p))
+  list(n = n, Xty = sqrt(yty) * z, yty = yty, scale_factors = scale_factors,
+       scaled_prior_variance = scaled_prior_variance)
 }
 
 #' @importFrom matrixStats colRanges
@@ -408,6 +386,7 @@ individual_data_constructor <- function(X, y, L = min(10, ncol(X)),
 # Handles data preprocessing, parameter validation, and object creation.
 # =============================================================================
 #'
+#' @importFrom Matrix diag
 #' @return A list containing:
 #' \item{data}{A processed list containing XtX, Xty, yty matrices with appropriate scaling
 #' attributes and sample dimensions}
@@ -1081,44 +1060,26 @@ summary_stats_constructor <- function(z = NULL, R = NULL, X = NULL,
     z = z, n = n, shat = shat, var_y = var_y, pve_adjustment = adj,
     prior_variance = prior_variance,
     scaled_prior_variance = scaled_prior_variance)
-  XtX <- NULL
-  if (is.null(n)) {
-    # Sample size not provided - use unadjusted z-scores
-    hint_sample_size_recommended()
-    if (!is.null(R)) {
-      XtX <- R
-    }
-    # X path: X'X = R already after standardize_X, no further scaling needed.
-    Xty <- working$Xty
-    yty <- working$yty
-    n <- working$n
-    scaled_prior_variance <- working$scaled_prior_variance
-  } else if (working$path == "original_scale") {
-    # Sample size provided - use PVE-adjusted z-scores
-    # var_y and shat provided - effects on original scale (R path only)
-    XtX <- t(R * sqrt(working$XtXdiag)) * sqrt(working$XtXdiag)
-    XtX <- (XtX + t(XtX)) / 2
-    Xty <- working$Xty
-    yty <- working$yty
-  } else {
-    # Effects on standardized X scale.
-    if (!is.null(R)) {
-      XtX <- working$XtX_multiplier * R
-    } else {
-      # X path: X'X = R after standardize_X, scale to X'X = (n-1)*R
-      X <- X * working$X_multiplier
-    }
-    Xty <- working$Xty
-    yty <- working$yty
+  if (is.null(n)) hint_sample_size_recommended()
+  XtX <- if (is.null(n) || is.null(R)) R else (n - 1) * R
+  n <- working$n
+  Xty <- working$Xty
+  csd <- working$scale_factors
+  if (!is.null(X)) {
+    X <- X * sqrt(n - 1)
+  } else if (!standardize && !is.null(csd)) {
+    # Scale rows and columns without a dense outer product for sparse R.
+    Xty <- Xty * csd
+    XtX <- t(XtX * csd) * csd
   }
 
   # Use sufficient_stats_constructor with ALL parameters
   result <- sufficient_stats_constructor(
-    Xty = Xty, yty = yty, n = n, XtX = XtX, X = X,
+    Xty = Xty, yty = working$yty, n = n, XtX = XtX, X = X,
     L = L, X_colmeans = NA, y_mean = NA,
     maf = NULL, maf_thresh = 0, check_input = check_input,
     r_tol = r_tol, standardize = standardize,
-    scaled_prior_variance = scaled_prior_variance,
+    scaled_prior_variance = working$scaled_prior_variance,
     residual_variance = residual_variance, prior_weights = prior_weights,
     null_weight = null_weight, model_init = model_init,
     estimate_residual_variance = estimate_residual_variance,
@@ -1137,6 +1098,11 @@ summary_stats_constructor <- function(z = NULL, R = NULL, X = NULL,
     slot_prior = slot_prior, L_greedy = L_greedy,
     greedy_lbf_cutoff = greedy_lbf_cutoff
   )
+
+  if (standardize && !is.null(csd)) {
+    if (!is.null(result$params$null_weight)) csd <- c(csd, 1)
+    attr(result$data$XtX, "scaled:scale") <- get_scale_factors(result$data, result$params) * csd
+  }
 
   # Attach R-uncertainty metadata. For R_mismatch without finite-reference
   # input, R_finite_B = Inf gives the B^{-1} = 0 limit of the same model.

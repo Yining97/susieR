@@ -17,7 +17,7 @@ susie(
   estimate_residual_variance = TRUE,
   estimate_residual_method = c("MoM", "MLE", "NIG"),
   estimate_prior_variance = TRUE,
-  estimate_prior_method = c("optim", "EM", "simple"),
+  estimate_prior_method = c("optim", "uniroot", "EM", "simple"),
   unmappable_effects = c("none", "inf", "ash", "ash_filter_archived"),
   check_null_threshold = 0,
   prior_tol = 1e-09,
@@ -118,11 +118,10 @@ the optimization. When \code{estimate_prior_variance = FALSE}, the
 prior variance for each of the L effects is determined by the
 value supplied to \code{scaled_prior_variance}.}
 
-\item{estimate_prior_method}{The method used for estimating prior
-variance. When \code{estimate_prior_method = "simple"} is used, the
-likelihood at the specified prior variance is compared to the
-likelihood at a variance of zero, and the setting with the larger
-likelihood is retained.}
+\item{estimate_prior_method}{Prior variance estimation: \code{"optim"}
+(default, Brent), \code{"uniroot"} (search multiple peaks using
+derivatives; Gaussian only), \code{"EM"}, or \code{"simple"}
+(compare the supplied variance with zero).}
 
 \item{unmappable_effects}{The method for modeling unmappable effects:
 "none", "inf", "ash".}
@@ -138,10 +137,9 @@ lead the IBSS fitting procedure to occasionally decrease the ELBO. This
 setting is disabled when using \code{unmappable_effects = "inf"} or
 \code{unmappable_effects = "ash"}.}
 
-\item{prior_tol}{When the prior variance is estimated, compare the
-estimated value to \code{prior_tol} at the end of the computation,
-and exclude a single effect from PIP computation if the estimated
-prior variance is smaller than this tolerance value.}
+\item{prior_tol}{Exclude effects with \code{V / prior_scale} at or below
+this threshold from PIPs and credible sets. Estimated effects below
+or at the cutoff are zeroed after fitting; fixed priors are unchanged.}
 
 \item{residual_variance_upperbound}{Upper limit on the estimated
 residual variance. It is only relevant when
@@ -299,6 +297,11 @@ A \code{"susie"} object with some or all of the following elements:
 \item{V}{Prior variance of the non-zero elements of b. For NIG, this is
   a variance ratio: \eqn{b \mid \sigma^2 \sim N(0,\sigma^2 V)}.
   The initial ratio is \code{scaled_prior_variance}.}
+
+\item{prior_scale}{Variance scale for filtering: the working variance
+  of y (known residual variance for constant y), divided by the largest
+  column sum of squares over \eqn{n-1} for unstandardized predictors.
+  For NIG the scale is 1.}
 
 \item{nig}{For NIG fits, the prior parameters, residual dimension and
   conditional posterior shape, rate and Student t squared scale.}

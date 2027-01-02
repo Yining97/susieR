@@ -324,6 +324,8 @@ check_alpha_pip_cycle_convergence <- function(data, params, model) {
         reason <- paste0("alpha_pip_cycle_", lag)
         cycle_alpha <- c(tail(alpha_history, lag - 1), list(current_alpha))
         model$alpha <- Reduce(`+`, cycle_alpha) / lag
+        if (fixed_design(data) || inherits(data, "ss_mixture"))
+          model <- recompute_fitted_weighted(data, model, params$unmappable_effects == "inf")
         current_alpha <- model$alpha
         current_pip <- alpha_pip(current_alpha)
         break
@@ -1074,7 +1076,7 @@ compute_BR <- function(data, B_mat) {
 #
 # Functions: compute_eigen_decomposition, add_eigen_decomposition,
 # compute_omega_quantities, scale_design_matrix, compute_theta_blup,
-# lbf_stabilization, compute_posterior_weights, compute_lbf_gradient
+# compute_posterior_weights
 # =============================================================================
 
 # Eigendecomposition for unmappable methods. Three branches, dispatched below:
@@ -1240,19 +1242,6 @@ compute_theta_blup <- function(data, model) {
   model$tau2 * XtOmegar
 }
 
-# Stabilize log Bayes factors and compute log posterior odds
-#' @keywords internal
-lbf_stabilization <- function(lbf, prior_weights, shat2) {
-  lpo <- lbf + log(prior_weights + sqrt(.Machine$double.eps))
-
-  # When shat2 is infinite, set lbf=0 and lpo to prior (no information from data)
-  infinite_idx      <- is.infinite(shat2)
-  lbf[infinite_idx] <- 0
-  lpo[infinite_idx] <- log(prior_weights[infinite_idx] + sqrt(.Machine$double.eps))
-
-  return(list(lbf = lbf, lpo = lpo))
-}
-
 # Compute alpha and lbf for each effect
 #' @keywords internal
 compute_posterior_weights <- function(lpo, log_only = FALSE) {
@@ -1262,21 +1251,6 @@ compute_posterior_weights <- function(lpo, log_only = FALSE) {
   lbf <- log(total) + m
   if (log_only) return(lbf)
   list(alpha = w / total, lbf_model = lbf)
-}
-
-# Compute gradient for prior variance optimization
-#' @keywords internal
-compute_lbf_gradient <- function(alpha, betahat, shat2, V, use_NIG = FALSE) {
-  # No gradient computation for NIG prior
-  if (use_NIG) {
-    return(NULL)
-  }
-
-  T2 <- betahat^2 / shat2
-  grad_components <- 0.5 * (1 / (V + shat2)) * ((shat2 / (V + shat2)) * T2 - 1)
-  grad_components[is.nan(grad_components)] <- 0
-  gradient <- sum(alpha * grad_components)
-  return(gradient)
 }
 
 # =============================================================================
@@ -1498,7 +1472,7 @@ nig_ser_stats <- function(n, xx, xy, yy, a0, b0, tau) {
   explained[active] <- (xy[active] / sqrt(xx[active]))^2
   list(xx = xx, xy = xy, yy = yy, tau = tau, shape = (n + a0) / 2,
        explained = explained, base = b0 + pmax(yy - explained, 0),
-       null_rate = b0 + yy, optim_scale = "log")
+       null_rate = b0 + yy)
 }
 
 nig_rate2 <- function(s, scaled) s$base + s$explained / (1 + scaled)

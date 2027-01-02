@@ -81,13 +81,21 @@ initialize_matrices <- function(data, params, var_y) {
 initialize_matrices.default <- function(data, params, var_y) {
   L <- params$L
   # NIG uses the scaled slab variance s0 = sigma0^2 / sigma^2 during fitting.
-  V <- expand_scaled_prior_variance(
-    params$scaled_prior_variance, ifelse(isTRUE(params$use_NIG), 1, var_y), L)
+  prior_scale <- if (isTRUE(params$use_NIG)) 1 else var_y
+  V <- expand_scaled_prior_variance(params$scaled_prior_variance, prior_scale, L)
+  # A known residual variance gives a scale for filtering, not a different prior.
+  if (isTRUE(prior_scale == 0)) prior_scale <- params$residual_variance
+  if (identical(params$standardize, FALSE) && !isTRUE(params$use_NIG)) {
+    d <- if (inherits(data, "individual")) attr(data$X, "d") else ss_predictor_weights(data)
+    if (any(d > 0)) prior_scale <- prior_scale * (data$n - 1) / max(d)
+  }
   mat_init <- list(
     alpha             = matrix(1 / data$p, L, data$p),
     mu                = matrix(0, L, data$p),
     mu2               = matrix(0, L, data$p),
     V                 = V,
+    prior_scale       = prior_scale,
+    prior_tol         = params$prior_tol,
     KL                = rep(as.numeric(NA), L),
     lbf               = rep(as.numeric(NA), L),
     lbf_variable      = matrix(as.numeric(NA), L, data$p),
@@ -399,6 +407,11 @@ get_objective.default <- function(data, params, model) {
 # Zero out effects with negligible prior variance after convergence.
 # =============================================================================
 
+# Downstream models may parameterize V directly.
+prior_variance_scale <- function(model) {
+  if (is.null(model$prior_scale)) 1 else model$prior_scale
+}
+
 #' @keywords internal
 trim_null_effects <- function(data, params, model) {
   UseMethod("trim_null_effects")
@@ -406,8 +419,13 @@ trim_null_effects <- function(data, params, model) {
 
 #' @keywords internal
 trim_null_effects.default <- function(data, params, model) {
-  null_idx <- which(model$V < params$prior_tol)
-  clear_effects(params, model, null_idx)
+  if (!isTRUE(params$estimate_prior_variance)) return(model)
+  null_idx <- which(!included_effects(model, params$prior_tol))
+  if (!length(null_idx)) return(model)
+  refresh <- any(model$mu[null_idx, ] != 0)
+  model <- clear_effects(params, model, null_idx)
+  if (refresh) model <- recompute_fitted_weighted(data, model, params$unmappable_effects == "inf")
+  model
 }
 
 clear_effects <- function(params, model, null_idx) {

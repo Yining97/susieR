@@ -15,7 +15,7 @@ test_that("susie_ser simple method matches direct ABF calculation", {
                    coverage = NULL)
 
   lbf <- gaussian_ser_lbf(z, rep(1, length(z)), V)
-  lpo <- lbf + log(prior_weights + sqrt(.Machine$double.eps))
+  lpo <- lbf + log(prior_weights)
   alpha <- exp(lpo - max(lpo))
   alpha <- alpha / sum(alpha)
   moments <- gaussian_ser_moments(z, rep(1, length(z)), V)
@@ -37,7 +37,7 @@ test_that("susie_ser is a single-effect model: niter=1 and converged", {
   expect_equal(nrow(fit$alpha), 1L)
 })
 
-test_that("susie_ser only accepts optim and simple prior methods", {
+test_that("susie_ser does not accept EM", {
   expect_error(
     susie_ser(z = rnorm(5), estimate_prior_method = "EM", coverage = NULL),
     "should be one of"
@@ -58,6 +58,36 @@ test_that("susie_ser applies PVE adjustment when n is provided", {
 
 # ---- agreement with susie_rss on diagonal LD ----
 
+test_that("var_y rescales coefficients, not z-score evidence", {
+  run <- function(v) susie_ser(z = c(6, -1, 0), n = 100, var_y = v,
+                                estimate_prior_method = "simple", coverage = NULL)
+  a <- run(1)
+  b <- run(16)
+  expect_gt(a$pip[1], .99)
+  expect_identical(a$pip, b$pip)
+  expect_identical(a$mu, b$mu / 4)
+})
+
+test_that("prior_tol filters PIPs and CS without changing a fixed variance", {
+  f <- susie_rss(bhat = c(1e-6, 0), shat = 1e-4, R = diag(2), n = 101,
+                 var_y = 1e-6, L = 1, estimate_prior_variance = FALSE, prior_tol = .2)
+  expect_identical(f$V, .2 * f$prior_scale)
+  expect_true(all(f$pip == 0))
+  expect_identical(f$pip, susie_get_pip(f))
+  expect_null(f$sets$cs)
+  expect_gt(sum(susie_get_pip(f, prior_tol = 0)), .99)
+})
+
+test_that("RSS restores original predictor scales without a dense outer product", {
+  p <- 20L
+  fit <- summary_stats_constructor(bhat = rep(0, p), shat = seq_len(p) / 10,
+    var_y = 1, n = 101, R = Matrix::Diagonal(p), standardize = FALSE)
+  expect_s4_class(fit$data$XtX, "sparseMatrix")
+  expect_equal(Matrix::diag(fit$data$XtX), (10 / seq_len(p))^2 * 100 / 99)
+  expect_no_error(susie_rss(z = c(2, 2), R = matrix(1L, 2, 2), n = 2,
+                            L = 1, coverage = NULL))
+})
+
 test_that("susie_ser with z and n matches susie_rss with diagonal R", {
   set.seed(1)
   p <- 30
@@ -65,22 +95,17 @@ test_that("susie_ser with z and n matches susie_rss with diagonal R", {
   z <- rnorm(p)
   z[7] <- 6
 
-  fit_ser <- susie_ser(z = z, n = n, estimate_prior_method = "optim",
-                       coverage = NULL)
-  fit_rss <- suppressWarnings(suppressMessages(
-    susie_rss(z = z, R = diag(p), n = n, L = 1, max_iter = 1,
-              estimate_prior_method = "optim", coverage = NULL,
-              control = list(check_prior = FALSE))
-  ))
-
-  expect_equal(fit_ser$alpha, fit_rss$alpha, tolerance = machine_tol)
-  expect_equal(fit_ser$mu, fit_rss$mu, tolerance = machine_tol)
-  expect_equal(fit_ser$mu2, fit_rss$mu2, tolerance = machine_tol)
-  expect_equal(fit_ser$lbf, fit_rss$lbf, tolerance = machine_tol)
-  expect_equal(fit_ser$lbf_variable, fit_rss$lbf_variable,
-               tolerance = machine_tol)
-  expect_equal(fit_ser$V, fit_rss$V, tolerance = machine_tol)
-  expect_equal(fit_ser$pip, fit_rss$pip, tolerance = machine_tol)
+  for (method in c("optim", "uniroot")) {
+    fit_ser <- susie_ser(z = z, n = n, estimate_prior_method = method, coverage = NULL)
+    fit_rss <- suppressWarnings(suppressMessages(
+      susie_rss(z = z, R = diag(p), n = n, L = 1, max_iter = 1,
+                estimate_prior_method = method, coverage = NULL,
+                control = list(check_prior = FALSE))
+    ))
+    for (field in c("alpha", "mu", "mu2", "lbf", "lbf_variable", "V", "pip"))
+      expect_equal(fit_ser[[field]], fit_rss[[field]], tolerance = machine_tol,
+                   info = paste(method, field))
+  }
 })
 
 test_that("susie_ser simple method matches diagonal susie_rss", {
@@ -150,6 +175,23 @@ test_that("susie_ser with z, n, and var_y matches diagonal susie_rss", {
 })
 
 # ---- bhat/shat input path ----
+
+test_that("SER and RSS use the same scaled variance on the original outcome scale", {
+  fit <- function(a, rss) {
+    args <- list(bhat = a * c(0.3, -0.1, 0.02), shat = a * 0.05,
+                 n = 400, var_y = a^2, coverage = NULL)
+    if (!rss) return(do.call(susie_ser, args))
+    do.call(susie_rss, c(args, list(R = diag(3), L = 1)))
+  }
+  ref <- fit(1, FALSE)
+  expect_gt(ref$V, 0)
+  for (rss in c(FALSE, TRUE)) for (a in 2^c(-16, 16)) {
+    f <- fit(a, rss)
+    expect_identical(f$V / a^2, ref$V)
+    expect_identical(f$pip, ref$pip)
+    expect_identical(f$alpha, ref$alpha)
+  }
+})
 
 test_that("susie_ser with bhat, shat, n, and var_y matches diagonal susie_rss", {
   set.seed(4)

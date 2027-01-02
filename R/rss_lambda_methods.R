@@ -61,7 +61,7 @@ initialize_fitted.rss_lambda <- function(data, mat_init) {
 # statistics, posterior moments, and log-likelihood calculations for the ELBO.
 #
 # Functions: compute_residuals, compute_ser_statistics, SER_posterior_e_loglik,
-# calculate_posterior_moments, compute_kl, get_ER2, Eloglik, loglik, neg_loglik
+# calculate_posterior_moments, compute_kl, get_ER2, Eloglik, loglik
 # =============================================================================
 
 # Compute residuals for single effect regression
@@ -84,20 +84,7 @@ compute_residuals.rss_lambda <- function(data, params, model, l, ...) {
 compute_ser_statistics.rss_lambda <- function(data, params, model, l, ...) {
   signal  <- as.vector(crossprod(model$SinvRj, model$residuals))
   shat2   <- 1 / model$RjSinvRj
-  betahat <- signal * shat2
-
-  # Optimization parameters
-  optim_init   <- log(max(c(betahat^2 - shat2, 1e-6), na.rm = TRUE))
-  optim_bounds <- c(-30, 15)
-  optim_scale  <- "log"
-
-  return(list(
-    betahat      = betahat,
-    shat2        = shat2,
-    optim_init   = optim_init,
-    optim_bounds = optim_bounds,
-    optim_scale  = optim_scale
-  ))
+  list(betahat = signal * shat2, shat2 = shat2)
 }
 
 # SER posterior expected log-likelihood
@@ -112,14 +99,6 @@ SER_posterior_e_loglik.rss_lambda <- function(data, params, model, l) {
   SinvEb <- V %*% (Dinv * crossprod(V, Eb))
 
   return(-0.5 * (-2 * sum(rR * SinvEb) + sum(model$RjSinvRj * Eb2)))
-}
-
-# Calculate posterior moments for single effect regression
-#' @keywords internal
-calculate_posterior_moments.rss_lambda <- function(data, params, model, V, l, ...,
-    ser_stats = compute_ser_statistics.rss_lambda(data, params, model, l)) {
-  moments <- gaussian_ser_moments(ser_stats$betahat, ser_stats$shat2, V)
-  store_ser_moments(model, l, moments)
 }
 
 # Hold the posterior and its projections fixed while optimizing sigma2.
@@ -168,7 +147,7 @@ Eloglik.rss_lambda <- function(data, model) {
 loglik.rss_lambda <- function(data, params, model, V, ser_stats, l = NULL, ...) {
   # Wakefield ABF using betahat/shat2 from ser_stats.
   lbf <- gaussian_ser_lbf(ser_stats$betahat, ser_stats$shat2, V)
-  ser_res <- apply_ser_lbf(model, lbf, ser_stats$shat2, l)
+  ser_res <- apply_ser_lbf(model, lbf, l)
 
   # Store in model if l is provided, otherwise return lbf_model for prior variance optimization
   if (!is.null(l)) {
@@ -176,14 +155,6 @@ loglik.rss_lambda <- function(data, params, model, V, ser_stats, l = NULL, ...) 
   } else {
     return(ser_res$lbf_model)
   }
-}
-
-#' @keywords internal
-neg_loglik.rss_lambda <- function(data, params, model, V_param, ser_stats, ...) {
-  # Convert parameter to V based on optimization scale (always log for RSS lambda)
-  V <- exp(V_param)
-  lbf_model <- loglik.rss_lambda(data, params, model, V, ser_stats)
-  return(-lbf_model)
 }
 
 # =============================================================================

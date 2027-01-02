@@ -29,7 +29,7 @@ test_that("single_effect_regression returns required fields with correct dimensi
 # ---- estimate_prior_method variants ----
 
 test_that("single_effect_regression runs all valid estimate_prior_method values", {
-  methods <- c("optim", "EM", "simple", "none")
+  methods <- c("optim", "uniroot", "EM", "simple", "none")
   for (method in methods) {
     setup <- setup_individual_data(n = 100, p = 50, L = 5)
     setup$params$estimate_prior_method <- method
@@ -222,134 +222,153 @@ test_that("gaussian_ser_posterior_e_loglik ignores non-finite shat2 entries", {
 
 # ---- optimize_scalar_prior_variance ----
 
-test_that("optimize_scalar_prior_variance optim path finds exact minimum", {
-  # neg_loglik is minimized at V=2; optim (Brent) should recover it
-  V <- optimize_scalar_prior_variance(
-    V_init               = 0.5,
-    estimate_prior_method = "optim",
-    neg_loglik_fn        = function(Vp) (Vp - 2)^2,
-    loglik_fn            = function(Vp) -(Vp - 2)^2,
-    optim_init           = 0.5,
-    optim_bounds         = c(0, 5),
-    optim_scale          = "linear",
-    check_null_threshold = 0
-  )
-  expect_equal(V, 2, tolerance = 1e-4)
+test_that("scalar variance search checks the current V and the null in original units", {
+  for (method in c("optim", "uniroot")) {
+    fit <- function(f, v = 1, threshold = 0)
+      optimize_scalar_prior_variance(v, method, f, 4, threshold)
+    expect_equal(fit(function(v) -(v - 2)^2), 2, tolerance = 1e-4)
+    expect_identical(fit(function(v) -(v - 2)^2, threshold = 5), 0)
+    expect_identical(fit(function(v) -v), 0)
+    expect_identical(fit(function(v) -(v - 1e10)^2, 1e10), 1e10)
+  }
+  expect_error(optimize_scalar_prior_variance(1, "bogus", identity, 1),
+               "Invalid option for estimate_prior_method")
 })
 
-test_that("optimize_scalar_prior_variance optim reverts to V_init when optimum is worse", {
-  # Parabola centered at 5 but V_param_init=1: optim finds 5, which is worse
-  # than V=1 on neg_loglik
-  # neg_loglik(1) = 0 (minimum), neg_loglik(5) = 16
-  V <- optimize_scalar_prior_variance(
-    V_init               = 1.0,
-    estimate_prior_method = "optim",
-    neg_loglik_fn        = function(Vp) (Vp - 1)^2,
-    loglik_fn            = function(Vp) -(Vp - 1)^2,
-    optim_init           = 4.9,          # starts near 5 to trip the revert
-    optim_bounds         = c(4, 6),      # optimizes in [4,6], best there is 4
-    optim_scale          = "linear",
-    check_null_threshold = 0
-  )
-  # best in [4,6] is 4; neg_loglik(4)=9 > neg_loglik(1)=0 -> reverts to 1
-  expect_equal(V, 1.0, tolerance = 1e-6)
+test_that("a constant response with known residual variance has no active effects", {
+  X <- matrix(seq_len(20) * 1.0, 5)
+  for (estimate in c(TRUE, FALSE)) {
+    fit <- susie(X, rep(0, 5), L = 1, residual_variance = 2,
+                 estimate_residual_variance = FALSE, estimate_prior_variance = estimate)
+    expect_identical(fit$V, 0)
+    expect_true(all(fit$pip == 0))
+  }
 })
 
-test_that("optimize_scalar_prior_variance resets V to 0 when null is better", {
-  # loglik(0) + 0 >= loglik(V) => null wins
-  V <- optimize_scalar_prior_variance(
-    V_init               = 1.0,
-    estimate_prior_method = "optim",
-    neg_loglik_fn        = function(Vp) (Vp - 1)^2,
-    loglik_fn            = function(Vp) -(Vp - 1)^2,  # loglik(0)=-1, loglik(1)=0
-    optim_init           = 0.5,
-    optim_bounds         = c(0, 5),
-    optim_scale          = "linear",
-    check_null_threshold = 2             # loglik(0)+2=-1+2=1 >= loglik(1)=0 -> null wins
-  )
-  expect_equal(V, 0)
+test_that("trimming an estimated effect updates fitted values", {
+  set.seed(157)
+  X <- matrix(rnorm(160), 80)
+  y <- X[, 1] + rnorm(80)
+  expect_gt(susie(X, y, L = 1)$V, 0)
+  fit <- susie(X, y, L = 1, prior_tol = 2)
+  expect_identical(fit$V, 0)
+  expect_identical(fit$fitted, rep(mean(y), 80))
+  expect_identical(predict(fit, newx = X), fit$fitted)
 })
 
-test_that("optimize_scalar_prior_variance uniroot finds root on linear scale", {
-  # Gradient of (Vp-2)^2 is zero at Vp=2; uniroot recovers it
-  V <- optimize_scalar_prior_variance(
-    V_init               = 0.5,
-    estimate_prior_method = "uniroot",
-    neg_loglik_fn        = function(Vp) (Vp - 2)^2,
-    loglik_fn            = function(Vp) -(Vp - 2)^2,
-    optim_init           = 1,
-    optim_bounds         = c(0, 5),
-    optim_scale          = "linear",
-    check_null_threshold = 0
-  )
-  expect_equal(V, 2, tolerance = 1e-4)
+test_that("optim defaults to Brent and uniroot locates the nonzero peak", {
+  z <- c(sqrt(12), rep(0, 99))
+  default <- susie_ser(z, coverage = NULL)
+  score <- gaussian_ser_evaluator(z, rep(1, 100), rep(.01, 100))
+  brent <- optimize(function(t) score(expm1(t)), c(0, log1p(max(z^2 - 1))),
+                    maximum = TRUE, tol = sqrt(.Machine$double.eps))
+  expect_identical(default$V, expm1(brent$maximum))
+  expect_identical(default$V, susie_ser(z, estimate_prior_method = "optim", coverage = NULL)$V)
+
+  fit <- susie_ser(z, estimate_prior_method = "uniroot", coverage = NULL)
+  # With common s = 1, r = V/(1+V), BF = sqrt(1-r) * (.99 + .01 exp(6r)).
+  r <- fit$V / (1 + fit$V)
+  expect_gt(fit$lbf, 0.023)
+  expect_equal(12 * (1 - r), 1 + 99 * exp(-6 * r), tolerance = 4 * .Machine$double.eps)
+  for (method in c("optim", "uniroot")) {
+    inf <- susie_ss(500 * diag(100), sqrt(500) * z, 500, n = 501,
+                    L = 1, unmappable_effects = "inf", estimate_prior_method = method)
+    expect_gt(inf$pip[1], 0.68)
+  }
+  lambda <- susie_rss_lambda(z, diag(100), lambda = 0, L = 1,
+                             estimate_prior_method = "uniroot", coverage = NULL)
+  expect_identical(lambda$V, fit$V)
 })
 
-test_that("optimize_scalar_prior_variance uniroot falls back to V_init on error (linear scale)", {
-  # Monotone neg_loglik has same-sign gradient throughout the interval, so
-  # uniroot errors; error handler returns V_init on linear scale.
-  # loglik(Vp) = Vp means loglik(0)=0 < loglik(2)=2, so null-check does not fire.
-  V <- optimize_scalar_prior_variance(
-    V_init               = 2.0,
-    estimate_prior_method = "uniroot",
-    neg_loglik_fn        = function(Vp) -Vp,
-    loglik_fn            = function(Vp) Vp,
-    optim_init           = 2.0,
-    optim_bounds         = c(1, 3),
-    optim_scale          = "linear",
-    check_null_threshold = 0
-  )
-  expect_equal(V, 2.0, tolerance = 1e-8)
+test_that("Gaussian mixtures find either of two separated interior maxima", {
+  for (s in list(c(1e-4, 1), c(1, 1e5))) {
+    left <- s[1] < 1
+    pi <- if (left) c(.52, .48) else c(.45, .55)
+    b <- sqrt(s) * if (left) 4 else 3
+    score <- gaussian_ser_evaluator(b, s, pi)
+    V <- optimize_gaussian_prior_variance(b, s, pi, 0, "uniroot")
+    expect_true(if (left) V < .01 else V > 1e5)
+    weights <- pi * dnorm(b, sd = sqrt(s + V)) / dnorm(b, sd = sqrt(s))
+    slope <- weighted.mean((b^2 - s - V) / (s + V)^2, weights)
+    expect_lte(abs(V * slope), .Machine$double.eps)
+    # Independent normal-density ratio over both modes.
+    grid <- exp(seq(log(min(s)) - 4, log(max(s)) + 4, length.out = 1001))
+    bf <- vapply(grid, function(v)
+      sum(pi * dnorm(b, sd = sqrt(s + v)) / dnorm(b, sd = sqrt(s))), 0.0)
+    expect_gt(score(V), log(max(bf)))
+  }
 })
 
-test_that("optimize_scalar_prior_variance uniroot resets V to 0 when null model is better", {
-  # Error fallback on log scale returns log(V_init); after exp(), V_new = V_init.
-  # loglik_fn(0) = 0 >= loglik_fn(V_init) when loglik_fn = -Vp -> null wins.
-  V <- optimize_scalar_prior_variance(
-    V_init               = 3,
-    estimate_prior_method = "uniroot",
-    neg_loglik_fn        = function(Vp) Vp,
-    loglik_fn            = function(Vp) -Vp,
-    optim_init           = 1,
-    optim_bounds         = c(1, 2),
-    optim_scale          = "log",
-    check_null_threshold = 0
-  )
-  expect_equal(V, 0)
+test_that("zero and tiny prior probabilities are not inflated", {
+  for (w in c(0, 1e-30)) {
+    fit <- susie_ser(c(0, 10), prior_weights = c(1, w), coverage = NULL)
+    expect_identical(fit$V, 0)
+    expect_equal(fit$alpha[1, 2], w, tolerance = 1e-14)
+  }
 })
 
-test_that("optimize_scalar_prior_variance uniroot reverts V_new to V_init when root is worse", {
-  # neg_loglik: Gaussian bump with mode at Vp=0 (log scale); neg_loglik(0) >> neg_loglik(log(3))
-  # -> the found root is at ~0 but is WORSE than V_param_init=log(3), so V_new reverts to V_init=3.
-  neg_ll <- function(Vp) 10 * exp(-0.5 * Vp^2) + 0.01
-  loglik_fn <- function(Vp) -neg_ll(Vp)
-  V <- optimize_scalar_prior_variance(
-    V_init               = 3.0,
-    estimate_prior_method = "uniroot",
-    neg_loglik_fn        = neg_ll,
-    loglik_fn            = loglik_fn,
-    optim_init           = log(3.0),
-    optim_bounds         = c(-5, 5),
-    optim_scale          = "log",
-    check_null_threshold = 0
-  )
-  # loglik(0)=-10.01, loglik(3)=-0.12 -> no null-reset; V_new reverted to 3
-  expect_equal(V, 3.0, tolerance = 1e-6)
+test_that("predictor units do not truncate the Gaussian search", {
+  fit <- susie_ss(1e-8 * diag(2), c(5e-8, 0), 1e-6, n = 101, L = 1,
+                  standardize = FALSE, residual_variance = 1e-8,
+                  estimate_residual_variance = FALSE, check_prior = TRUE)
+  expect_gt(fit$V, 23.99)
+  expect_gt(fit$pip[1], .99)
 })
 
-test_that("optimize_scalar_prior_variance rejects invalid estimate_prior_method", {
-  expect_error(
-    optimize_scalar_prior_variance(
-      V_init               = 1,
-      estimate_prior_method = "bogus_method",
-      neg_loglik_fn        = function(x) x^2,
-      loglik_fn            = function(x) -x^2,
-      optim_init           = 0,
-      optim_bounds         = c(-5, 5),
-      optim_scale          = "linear"
-    ),
-    "Invalid option for estimate_prior_method: bogus_method"
-  )
+test_that("Gaussian prior search is invariant to the response units", {
+  fit <- function(a) {
+    b <- a * c(0.3, -0.1)
+    s <- a^2 * c(0.01, 0.02)
+    optimize_gaussian_prior_variance(b, s, c(.5, .5), 0, "uniroot") / a^2
+  }
+  ref <- fit(1)
+  expect_gt(ref, 0)
+  expect_lt(ref, 0.2)
+  for (a in 2^c(-16, 16)) expect_identical(fit(a), ref, num.eq = FALSE)
+})
+
+test_that("one informative predictor gives the analytic variance even with a null column", {
+  for (a in c(1e-8, 1e-4, 1, 100, 1e4)) {
+    b <- a * c(1, 0)
+    s <- a^2 * c(0.01, Inf)
+    for (method in c("optim", "uniroot")) {
+      V <- optimize_gaussian_prior_variance(b, s, c(.5, .5), 0, method)
+      expect_lte(abs(V / a^2 - (1 - 0.01)), .Machine$double.eps)
+    }
+  }
+})
+
+test_that("changing response units preserves Gaussian and SuSiE-inf fits", {
+  set.seed(1)
+  n <- 500
+  X <- matrix(as.numeric(rbinom(n * 50, 2, 0.3)), n, 50)
+  y <- drop(X[, c(5, 40)] %*% c(0.4, -0.35) + rnorm(n))
+  Xc <- scale(X, scale = FALSE)
+  yc <- y - mean(y)
+  fits <- function(a, method) suppressMessages(list(
+    susie(X, a * y, L = 5, unmappable_effects = method),
+    susie_ss(crossprod(Xc), drop(crossprod(Xc, yc)) * a, sum(yc^2) * a^2,
+             n, L = 5, unmappable_effects = method, check_prior = TRUE)
+  ))
+  for (method in c("none", "inf")) {
+    ref <- fits(1, method)
+    # Binary scaling is exact, so no optimizer tolerance is needed.
+    for (a in 2^c(-16, 16)) {
+      fit <- fits(a, method)
+      for (i in seq_along(fit)) {
+        f <- fit[[i]]
+        r <- ref[[i]]
+        expect_true(all(f$pip[c(5, 40)] > 0.95))
+        expect_identical(f$pip, r$pip)
+        expect_identical(f$alpha, r$alpha)
+        expect_identical(f$sets$cs, r$sets$cs)
+        expect_identical(f$V / a^2, r$V)
+        expect_identical(f$sigma2 / a^2, r$sigma2)
+        expect_identical(susie_get_posterior_mean(f) / a, susie_get_posterior_mean(r))
+        expect_identical(susie_get_posterior_sd(f) / a, susie_get_posterior_sd(r))
+      }
+    }
+  }
 })
 
 # ---- uniroot method via single_effect_regression (integration) ----

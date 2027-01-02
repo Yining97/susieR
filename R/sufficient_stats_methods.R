@@ -64,14 +64,13 @@ initialize_fitted.ss <- function(data, mat_init) {
 # Validate Prior Variance
 #' @keywords internal
 validate_prior.ss <- function(data, params, model, ...) {
-  if (isTRUE(params$check_prior)) {
+  if (isTRUE(params$check_prior) && isTRUE(params$estimate_prior_variance)) {
     if (is.null(data$zm)) {
-      bhat <- data$Xty / model$predictor_weights
-      shat <- sqrt(model$sigma2 / model$predictor_weights)
-      z <- bhat / shat
+      # Use the design diagonal, not the Omega-weighted precision in SuSiE-inf.
+      z <- data$Xty / sqrt(model$sigma2 * rss_score_d2(data))
       data$zm <- max(abs(z[!is.nan(z)]))
     }
-    if (any(model$V > 100 * (data$zm^2))) {
+    if (any(model$V > 100 * data$zm^2 * prior_variance_scale(model))) {
       stop(errorCondition(paste0(
         "Estimated prior variance is unreasonably large.\n",
         "This is usually caused by mismatch between the summary statistics and the R matrix.\n",
@@ -89,7 +88,7 @@ validate_prior.ss <- function(data, params, model, ...) {
 # statistics, posterior moments, and log-likelihood calculations for the ELBO.
 #
 # Functions: compute_residuals, compute_ser_statistics, SER_posterior_e_loglik,
-# calculate_posterior_moments, compute_kl, get_ER2, Eloglik, loglik, neg_loglik
+# calculate_posterior_moments, compute_kl, get_ER2, Eloglik, loglik
 # =============================================================================
 
 # Compute residuals for single effect regression

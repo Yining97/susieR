@@ -337,14 +337,9 @@ adjust_fitted_for_c_hat <- function(data, model, b_bar_l, delta_weight) {
 #' Recompute fitted = sum_l c_hat[l] * R * bbar[l] from scratch.
 #' @keywords internal
 #' @noRd
-recompute_fitted_weighted <- function(data, model) {
+recompute_fitted_weighted <- function(data, model, include_theta = FALSE) {
   fitted_field <- detect_fitted_field(model)
-  L <- nrow(model$alpha)
-  c_hat <- model$slot_weights
-  b_weighted <- rep(0, ncol(model$alpha))
-  for (ll in seq_len(L)) {
-    b_weighted <- b_weighted + c_hat[ll] * model$alpha[ll, ] * model$mu[ll, ]
-  }
+  b_weighted <- if (include_theta) get_total_effect(model) else get_sparse_effect(model)
   if (fitted_field == "Xr") {
     model$Xr <- as.vector(compute_Xb(data$X, b_weighted))
   } else {

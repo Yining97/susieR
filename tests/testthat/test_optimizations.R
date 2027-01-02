@@ -4,9 +4,8 @@ test_that("scalar Gaussian objective matches the full posterior exactly", {
   for (s in list(rep(0.1, 4), c(0.2, 0.3, 1, Inf))) {
     objective <- gaussian_ser_evaluator(b, s, pi)
     for (V in c(0, exp(-30), 0.1, exp(15))) {
-      bf <- -0.5 * log(1 + V / s) + 0.5 * b^2 * V / (s * (V + s))
-      bf[!is.finite(s)] <- 0
-      ref <- apply_ser_lbf(list(pi = pi), bf, s)
+      bf <- gaussian_ser_lbf(b, s, V)
+      ref <- apply_ser_lbf(list(pi = pi), bf)
       expect_identical(objective(V), ref$lbf_model, num.eq = FALSE)
     }
   }

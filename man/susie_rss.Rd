@@ -25,7 +25,7 @@ susie_rss(
   estimate_residual_method = c("MoM", "MLE", "NIG"),
   z_method = c("wald", "score"),
   estimate_prior_variance = TRUE,
-  estimate_prior_method = c("optim", "EM", "simple"),
+  estimate_prior_method = c("optim", "uniroot", "EM", "simple"),
   unmappable_effects = c("none", "inf", "ash", "ash_filter_archived"),
   check_null_threshold = 0,
   prior_tol = 1e-09,
@@ -159,11 +159,10 @@ the optimization. When \code{estimate_prior_variance = FALSE}, the
 prior variance for each of the L effects is determined by the
 value supplied to \code{scaled_prior_variance}.}
 
-\item{estimate_prior_method}{The method used for estimating prior
-variance. When \code{estimate_prior_method = "simple"} is used, the
-likelihood at the specified prior variance is compared to the
-likelihood at a variance of zero, and the setting with the larger
-likelihood is retained.}
+\item{estimate_prior_method}{Prior variance estimation: \code{"optim"}
+(default, Brent), \code{"uniroot"} (search multiple peaks using
+derivatives; Gaussian only), \code{"EM"}, or \code{"simple"}
+(compare the supplied variance with zero).}
 
 \item{unmappable_effects}{The method for modeling unmappable effects:
 "none", "inf", "ash".}
@@ -179,10 +178,9 @@ lead the IBSS fitting procedure to occasionally decrease the ELBO. This
 setting is disabled when using \code{unmappable_effects = "inf"} or
 \code{unmappable_effects = "ash"}.}
 
-\item{prior_tol}{When the prior variance is estimated, compare the
-estimated value to \code{prior_tol} at the end of the computation,
-and exclude a single effect from PIP computation if the estimated
-prior variance is smaller than this tolerance value.}
+\item{prior_tol}{Exclude effects with \code{V / prior_scale} at or below
+this threshold from PIPs and credible sets. Estimated effects below
+or at the cutoff are zeroed after fitting; fixed priors are unchanged.}
 
 \item{residual_variance_lowerbound}{Lower limit on the estimated
 residual variance. It is only relevant when

@@ -12,7 +12,7 @@ test_that("all core generics are defined as functions", {
     # Single effect regression
     "compute_residuals", "compute_ser_statistics",
     "SER_posterior_e_loglik", "calculate_posterior_moments",
-    "compute_kl", "get_ER2", "Eloglik", "loglik", "neg_loglik",
+    "compute_kl", "get_ER2", "Eloglik", "loglik",
     # Model updates
     "update_fitted_values", "update_variance_components",
     "update_derived_quantities",
@@ -33,7 +33,7 @@ test_that("concrete methods exist for individual, ss, and rss_lambda data classe
     "configure_data", "get_var_y", "initialize_susie_model",
     "initialize_fitted", "compute_residuals", "compute_ser_statistics",
     "SER_posterior_e_loglik", "calculate_posterior_moments",
-    "get_ER2", "Eloglik", "loglik", "neg_loglik",
+    "get_ER2", "Eloglik", "loglik",
     "update_fitted_values", "update_variance_components",
     "get_scale_factors", "get_intercept", "get_fitted", "get_cs",
     "get_variable_names", "cleanup_model"
@@ -196,10 +196,6 @@ test_that("required generics stop() with informative message for unsupported cla
     list(fn = "loglik.default",
          args = list(unsupported, params, model, 1.0, ser_stats),
          pat = "loglik: no method for class 'unsupported_class'"),
-
-    list(fn = "neg_loglik.default",
-         args = list(unsupported, params, model, 0.0, ser_stats),
-         pat = "neg_loglik: no method for class 'unsupported_class'"),
 
     list(fn = "update_fitted_values.default",
          args = list(unsupported, params,

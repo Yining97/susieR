@@ -398,7 +398,7 @@ test_that("susie_plot_iteration with L greater than nrow(alpha) uses available r
 test_that("susie_plot_iteration defaults L to nrow(alpha) when L is not supplied", {
   set.seed(23)
   dat <- simulate_regression(n = 80, p = 40, k = 2)
-  fit <- susie(dat$X, dat$y, L = 4, track_fit = FALSE, max_iter = 5, verbose = FALSE)
+  fit <- susie(dat$X, dat$y, L = 4, track_fit = FALSE, verbose = FALSE)
 
   temp_prefix <- tempfile("susie_noL_")
   on.exit({

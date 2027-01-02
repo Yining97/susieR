@@ -87,7 +87,7 @@ test_that("validate_prior.ss passes for a model with reasonable prior variance",
   expect_error(validate_prior.ss(setup$data, setup$params, setup$model), NA)
 })
 
-test_that("validate_prior.ss errors when prior variance exceeds 100 * zm^2", {
+test_that("validate_prior.ss errors when scaled prior variance exceeds 100 * zm^2", {
   setup <- setup_ss_data()
   setup$params$check_prior <- TRUE
 
@@ -99,7 +99,7 @@ test_that("validate_prior.ss errors when prior variance exceeds 100 * zm^2", {
   z    <- bhat / shat
   zm   <- max(abs(z[!is.nan(z)]))
 
-  setup$model$V <- rep(150 * (zm^2), setup$params$L)
+  setup$model$V <- rep(150 * (zm^2) * var_y, setup$params$L)
 
   expect_error(
     validate_prior.ss(setup$data, setup$params, setup$model),
@@ -139,29 +139,18 @@ test_that("compute_residuals.ss returns omega-weighted residuals with residual_v
   expect_equal(model$residual_variance, 1, tolerance = 1e-15)
 })
 
-test_that("compute_ser_statistics.ss returns correct fields and optim metadata for unmappable_effects='none'", {
-  setup     <- setup_ss_data(unmappable_effects = "none")
-  model     <- compute_residuals.ss(setup$data, setup$params, setup$model, 1)
-  ser_stats <- compute_ser_statistics.ss(setup$data, setup$params, model, 1)
-
-  expect_true(all(c("betahat", "shat2", "optim_init", "optim_bounds", "optim_scale") %in% names(ser_stats)))
-  expect_length(ser_stats$betahat, setup$data$p)
-  expect_length(ser_stats$shat2,   setup$data$p)
-  expect_equal(ser_stats$optim_scale,  "log",       tolerance = NULL)
-  expect_equal(ser_stats$optim_bounds, c(-30, 15),  tolerance = 1e-15)
-})
-
-test_that("compute_ser_statistics.ss uses linear scale and V[l] init for unmappable_effects='inf'", {
-  setup <- setup_ss_data(unmappable_effects = "inf")
-  var_y <- setup$data$yty / (setup$data$n - 1)
-  setup$model <- initialize_susie_model.ss(setup$data, setup$params, var_y)
-
-  model     <- compute_residuals.ss(setup$data, setup$params, setup$model, 1)
-  ser_stats <- compute_ser_statistics.ss(setup$data, setup$params, model, 1)
-
-  expect_equal(ser_stats$optim_scale,  "linear",     tolerance = NULL)
-  expect_equal(ser_stats$optim_bounds, c(0, 1),      tolerance = 1e-15)
-  expect_equal(ser_stats$optim_init,   model$V[1],   tolerance = 1e-15)
+test_that("SS and SuSiE-inf optimize the posterior likelihood with inflation", {
+  for (method in c("none", "inf")) {
+    x <- setup_ss_data(unmappable_effects = method)
+    m <- ibss_initialize(x$data, x$params)
+    m <- compute_residuals(x$data, x$params, m, 1)
+    m$shat2_inflation <- seq(1, 2, length.out = x$data$p)
+    s <- compute_ser_statistics(x$data, x$params, m, 1)
+    expect_named(s, c("betahat", "shat2"))
+    expect_equal(s$shat2, m$residual_variance / m$predictor_weights * m$shat2_inflation)
+    score <- gaussian_ser_evaluator(s$betahat, s$shat2, m$pi)
+    expect_identical(score(0.25), loglik(x$data, x$params, m, 0.25, s))
+  }
 })
 
 test_that("SER_posterior_e_loglik.ss returns a finite scalar for unmappable_effects='none'", {
@@ -262,31 +251,6 @@ test_that("loglik.ss produces alpha summing to 1 and finite lbf", {
   expect_true(all(model$alpha[l, ] >= 0))
   expect_equal(sum(model$alpha[l, ]), 1, tolerance = 1e-10)
   expect_true(is.finite(model$lbf[l]))
-})
-
-test_that("neg_loglik.ss returns a finite scalar for unmappable_effects='none'", {
-  setup     <- setup_ss_data(unmappable_effects = "none")
-  model     <- compute_residuals.ss(setup$data, setup$params, setup$model, 1)
-  ser_stats <- compute_ser_statistics.ss(setup$data, setup$params, model, 1)
-  neg_ll    <- neg_loglik.ss(setup$data, setup$params, model, V_param = log(1.0), ser_stats)
-
-  expect_type(neg_ll, "double")
-  expect_length(neg_ll, 1)
-  expect_true(is.finite(neg_ll))
-})
-
-test_that("neg_loglik.ss returns a finite scalar for unmappable_effects='inf'", {
-  setup <- setup_ss_data(unmappable_effects = "inf")
-  var_y <- setup$data$yty / (setup$data$n - 1)
-  setup$model <- initialize_susie_model.ss(setup$data, setup$params, var_y)
-
-  model     <- compute_residuals.ss(setup$data, setup$params, setup$model, 1)
-  ser_stats <- compute_ser_statistics.ss(setup$data, setup$params, model, 1)
-  neg_ll    <- neg_loglik.ss(setup$data, setup$params, model, V_param = 0.5, ser_stats)
-
-  expect_type(neg_ll, "double")
-  expect_length(neg_ll, 1)
-  expect_true(is.finite(neg_ll))
 })
 
 # ---- Model updates & fitting ----

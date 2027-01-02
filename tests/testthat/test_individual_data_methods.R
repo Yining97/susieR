@@ -87,9 +87,6 @@ test_that("compute_ser_statistics.individual produces positive shat2", {
   expect_length(ser_stats$betahat, setup$data$p)
   expect_length(ser_stats$shat2, setup$data$p)
   expect_true(all(ser_stats$shat2 > 0))
-  expect_true("optim_init" %in% names(ser_stats))
-  expect_true("optim_bounds" %in% names(ser_stats))
-  expect_true("optim_scale" %in% names(ser_stats))
 })
 
 test_that("compute_ser_statistics.individual shat2_inflation branch multiplies shat2", {
@@ -193,17 +190,6 @@ test_that("loglik.individual alpha sums to 1 and lbf is numeric", {
   expect_true(all(model$alpha[1, ] >= 0))
   expect_true(is.numeric(model$lbf[1]))
   expect_length(model$lbf_variable[1, ], setup$data$p)
-})
-
-test_that("neg_loglik.individual returns a finite scalar", {
-  setup <- setup_individual_data()
-
-  model     <- compute_residuals.individual(setup$data, setup$params, setup$model, l = 1)
-  ser_stats <- compute_ser_statistics.individual(setup$data, setup$params, model, l = 1)
-  neg_ll    <- neg_loglik.individual(setup$data, setup$params, model, log(1.0), ser_stats)
-
-  expect_length(neg_ll, 1)
-  expect_true(is.finite(neg_ll))
 })
 
 test_that("SER_posterior_e_loglik.individual returns a finite scalar", {
@@ -329,7 +315,7 @@ test_that("calculate_posterior_moments.individual NIG path with V>0 returns a su
   expect_true(is.numeric(fit$mu) && all(is.finite(fit$mu)))
 })
 
-test_that("compute_ser_statistics.individual inf path (optim_bounds = c(0,1)) runs correctly", {
+test_that("SuSiE-inf fits individual data with MoM", {
   set.seed(302)
   n    <- 120; p <- 15
   X    <- matrix(rnorm(n * p), n, p)

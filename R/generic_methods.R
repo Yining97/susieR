@@ -113,7 +113,7 @@ track_ibss_fit.individual <- track_ibss_fit.ss <- track_ibss_fit.rss_lambda <- t
 # statistics, posterior moments, and log-likelihood calculations for the ELBO.
 #
 # Functions: compute_residuals, compute_ser_statistics, SER_posterior_e_loglik,
-# calculate_posterior_moments, compute_kl, get_ER2, Eloglik, loglik, neg_loglik
+# calculate_posterior_moments, compute_kl, get_ER2, Eloglik, loglik
 # =============================================================================
 
 #' Get the slot weight for effect l
@@ -282,16 +282,6 @@ loglik <- function(data, params, model, V, ser_stats, l = NULL, ...) {
 #' @keywords internal
 loglik.default <- function(data, params, model, V, ser_stats, l = NULL, ...) {
   stop("loglik: no method for class '", class(data)[1], "'")
-}
-
-# Negative log-likelihood for optimization (handles both log and linear scales)
-#' @keywords internal
-neg_loglik <- function(data, params, model, V_param, ser_stats, ...) {
-  UseMethod("neg_loglik")
-}
-#' @keywords internal
-neg_loglik.default <- function(data, params, model, V_param, ser_stats, ...) {
-  stop("neg_loglik: no method for class '", class(data)[1], "'")
 }
 
 # EM update for prior variance

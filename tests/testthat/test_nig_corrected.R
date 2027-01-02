@@ -32,6 +32,7 @@ test_that("NIG defaults, explicit settings and verbose hints are respected", {
   expect_equal(p$n_effective, 19)
   expect_equal(p$tol, 1e-4)
   expect_equal(p$estimate_prior_method, "optim")
+  expect_error(init(estimate_prior_method = "uniroot"), "for NIG")
   expect_equal(init(max_iter = 17)$max_iter, 17)
   expect_equal(init(alpha0 = 4)$beta0, 4 * var(y))
   expect_equal(init(beta0 = 3)$beta0, 3)
@@ -73,7 +74,7 @@ test_that("NIG variance search matches the full posterior bit for bit", {
     for (V in c(0, exp(-30), 0.2, exp(30))) {
       rate <- 0.3 + pmax(10 - explained, 0) + explained / (1 + V * xx / tau)
       bf <- -0.5 * log1p(V * xx / tau) - 7 * log(rate / 10.3)
-      ref <- apply_ser_lbf(list(pi = pi), bf, NULL, exact_prior = TRUE)
+      ref <- apply_ser_lbf(list(pi = pi), bf)
       expect_identical(score(V), ref$lbf_model, num.eq = FALSE)
       expect_identical(compute_lbf_NIG(12, xx, xy, 10, NULL, V, 2, 0.3, tau),
                        bf, num.eq = FALSE)
@@ -92,8 +93,8 @@ test_that("NIG reuses only identical variance searches", {
     optimize_prior_variance(data, p, m, stats, V_init = 0.2)
   }
   s <- compute_ser_statistics(data, p, m, 1)
-  expect_identical(neg_loglik(data, p, m, -2, s),
-                   -loglik(data, p, m, exp(-2), s), num.eq = FALSE)
+  expect_identical(nig_ser_evaluator(s, m$pi)(exp(-2)),
+                   loglik(data, p, m, exp(-2), s), num.eq = FALSE)
   first <- fit(m)
   expect_identical(fit(first$model)$V, first$V, num.eq = FALSE)
   for (change in list(list(yy_residual = 40), list(shat2_inflation = c(1.7, 1)),

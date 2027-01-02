@@ -596,28 +596,11 @@ test_that("susie_get_pip uses all effects when V is not numeric", {
 })
 
 test_that("susie_get_pip with prune_by_cs intersects prior_tol filter and cs_index", {
-  set.seed(39)
-  dat <- simulate_regression(n = 100, p = 50, k = 3)
-  fit <- suppressWarnings(susie(dat$X, dat$y, L = 10, verbose = FALSE))
-  fit$sets <- suppressMessages(susie_get_cs(fit, coverage = 0.95))
-  fit$V[c(1, 2)] <- 0
-
-  skip_if(is.null(fit$sets$cs_index), "No CS found for intersection test")
-
-  pip_pruned <- susie_get_pip(fit, prune_by_cs = TRUE, prior_tol = 1e-9)
-
-  expect_length(pip_pruned, dat$p)
-  expect_true(all(pip_pruned >= 0 & pip_pruned <= 1))
-
-  include_idx_V     <- which(fit$V > 1e-9)
-  include_idx_final <- intersect(include_idx_V, fit$sets$cs_index)
-
-  if (length(include_idx_final) > 0) {
-    expected <- 1 - apply(1 - fit$alpha[include_idx_final, , drop = FALSE], 2, prod)
-    expect_equal(pip_pruned, expected)
-  } else {
-    expect_true(all(pip_pruned == 0))
-  }
+  fit <- structure(list(alpha = diag(3), V = c(1, 2, 3), prior_scale = 4,
+                        prior_tol = .25, sets = list(cs_index = 1:2)), class = "susie")
+  expect_identical(susie_get_pip(fit), c(0, 1, 1))
+  expect_identical(susie_get_pip(fit, prune_by_cs = TRUE), c(0, 1, 0))
+  expect_identical(susie_get_pip(fit, prune_by_cs = TRUE, prior_tol = .5), c(0, 0, 0))
 })
 
 test_that("susie_get_pip with prune_by_cs=TRUE uses cs_index branch", {

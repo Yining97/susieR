@@ -1068,26 +1068,6 @@ test_that("compute_theta_blup computes BLUP coefficients", {
   expect_true(all(abs(as.vector(compute_theta_blup(data, model))) < 1e-10))
 })
 
-test_that("lbf_stabilization stabilizes log Bayes factors and zeroes infinite shat2", {
-  set.seed(42)
-  p <- 100
-  lbf <- rnorm(p, mean = 5, sd = 2)
-  prior_weights <- rep(1/p, p)
-  shat2 <- rgamma(p, shape = 2, rate = 1)
-
-  result <- lbf_stabilization(lbf, prior_weights, shat2)
-  expect_true(all(c("lbf", "lpo") %in% names(result)))
-  expected_lpo <- lbf + log(prior_weights + sqrt(.Machine$double.eps))
-  expect_equal(result$lpo, expected_lpo, tolerance = 1e-10)
-
-  shat2_inf <- shat2; shat2_inf[c(1, 5, 10)] <- Inf
-  result_inf <- lbf_stabilization(lbf, prior_weights, shat2_inf)
-  expect_equal(result_inf$lbf[c(1, 5, 10)], rep(0, 3))
-  expect_equal(result_inf$lpo[c(1, 5, 10)],
-               log(prior_weights[c(1, 5, 10)] + sqrt(.Machine$double.eps)),
-               tolerance = 1e-10)
-})
-
 test_that("compute_posterior_weights returns valid alpha summing to 1", {
   set.seed(42)
   p <- 100
@@ -1111,26 +1091,6 @@ test_that("compute_posterior_weights returns valid alpha summing to 1", {
   result_large <- compute_posterior_weights(lpo_large)
   expect_equal(sum(result_large$alpha), 1, tolerance = 1e-10)
   expect_true(all(result_large$alpha >= 0 & result_large$alpha <= 1))
-})
-
-test_that("compute_lbf_gradient returns finite scalar or NULL for NIG", {
-  set.seed(42)
-  p <- 100
-  alpha <- rep(1/p, p)
-  betahat <- rnorm(p)
-  shat2 <- rgamma(p, shape = 2, rate = 1)
-
-  result <- compute_lbf_gradient(alpha, betahat, shat2, V = 1.0, use_NIG = FALSE)
-  expect_length(result, 1)
-  expect_true(is.finite(result))
-  expect_true(is.finite(compute_lbf_gradient(alpha, betahat, shat2, V = 0.1, use_NIG = FALSE)))
-  expect_true(is.finite(compute_lbf_gradient(alpha, betahat, shat2, V = 10,  use_NIG = FALSE)))
-
-  expect_null(compute_lbf_gradient(alpha, betahat, shat2, V = 1.0, use_NIG = TRUE))
-
-  # Degenerate input (shat2 = 0) must not crash
-  result_nan <- compute_lbf_gradient(alpha, rep(0, p), rep(0, p), V = 1.0, use_NIG = FALSE)
-  expect_true(is.finite(result_nan))
 })
 
 # ---- Variance estimation ----

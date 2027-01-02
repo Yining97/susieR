@@ -22,7 +22,7 @@ susie_rss_lambda(
   estimate_residual_method = "MLE",
   z_method = c("wald", "score"),
   estimate_prior_variance = TRUE,
-  estimate_prior_method = c("optim", "EM", "simple"),
+  estimate_prior_method = c("optim", "uniroot", "EM", "simple"),
   check_null_threshold = 0,
   prior_tol = 1e-09,
   residual_variance_lowerbound = 0,
@@ -113,11 +113,10 @@ the prior variance is estimated (a separate parameter for each of
 the L effects). When \code{TRUE}, \code{prior_variance} provides the
 initial value; when \code{FALSE}, it is held fixed.}
 
-\item{estimate_prior_method}{The method used for estimating prior
-variance. When \code{estimate_prior_method = "simple"} is used, the
-likelihood at the specified prior variance is compared to the
-likelihood at a variance of zero, and the setting with the larger
-likelihood is retained.}
+\item{estimate_prior_method}{Prior variance estimation: \code{"optim"}
+(default, Brent), \code{"uniroot"} (search multiple peaks using
+derivatives; Gaussian only), \code{"EM"}, or \code{"simple"}
+(compare the supplied variance with zero).}
 
 \item{check_null_threshold}{When the prior variance is estimated,
 compare its likelihood to the likelihood at zero and use zero
@@ -125,10 +124,9 @@ unless the larger value exceeds it by at least
 \code{check_null_threshold}. \code{0} (default) takes the larger
 likelihood at face value.}
 
-\item{prior_tol}{When the prior variance is estimated, compare the
-estimated value to \code{prior_tol} at the end of the computation,
-and exclude a single effect from PIP computation if the estimated
-prior variance is smaller than this tolerance value.}
+\item{prior_tol}{Exclude effects with \code{V / prior_scale} at or below
+this threshold from PIPs and credible sets. Estimated effects below
+or at the cutoff are zeroed after fitting; fixed priors are unchanged.}
 
 \item{residual_variance_lowerbound}{Lower limit on the estimated
 residual variance. It is only relevant when
@@ -188,10 +186,6 @@ also describes the default parameterization unless \code{alpha0} or
 alpha history, effect summaries and available diagnostics at each
 iteration of the IBSS fitting procedure.}
 
-\item{check_prior}{If \code{check_prior = TRUE}, it checks if the
-estimated prior variance becomes unreasonably large (comparing with
-10 * max(abs(z))^2).}
-
 \item{check_R}{If TRUE, verify that \code{R} is positive semidefinite.}
 
 \item{check_z}{If TRUE, verify that \code{z} lies in the column space
@@ -214,9 +208,6 @@ meaning no correlation-based extension) or a single number between
 variable whose absolute correlation with a set member exceeds the
 threshold (near-perfectly correlated proxies); \code{0.99} is the
 recommended value.}
-
-\item{r_tol}{Tolerance level for eigenvalue check of positive semidefinite
-matrix \code{XtX}.}
 
 \item{refine}{After IBSS converges, use \code{TRUE} for iterative
 refinement (see details) or \code{"ter"} for two-effect refinement (TER).

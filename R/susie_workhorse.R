@@ -28,7 +28,7 @@ susie_workhorse <- function(data, params) {
 
   # Decide before recursive fits reset L_greedy. Pair updates use the Gaussian ELBO.
   if (ter && is.null(params$pair_updates))
-    params$pair_updates <- params$estimate_prior_method %in% c("optim", "EM") &&
+    params$pair_updates <- params$estimate_prior_method %in% c("optim", "uniroot", "EM") &&
       params$check_null_threshold == 0 && is.null(params$L_greedy) &&
       inherits(data, c("individual", "ss")) && !inherits(data, "ss_mixture")
 

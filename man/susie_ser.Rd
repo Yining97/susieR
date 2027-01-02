@@ -14,7 +14,7 @@ susie_ser(
   scaled_prior_variance = 0.2,
   prior_weights = NULL,
   null_weight = 0,
-  estimate_prior_method = c("optim", "simple"),
+  estimate_prior_method = c("optim", "uniroot", "simple"),
   check_null_threshold = 0,
   prior_tol = 1e-09,
   coverage = 0.95,
@@ -50,16 +50,15 @@ The weights are normalized internally.}
 \item{null_weight}{Prior probability of no effect. If nonzero, a null
 variable is appended with zero effect.}
 
-\item{estimate_prior_method}{Method used for the single prior variance.
-\code{"optim"} optimizes the one-effect marginal likelihood;
-\code{"simple"} uses the supplied prior variance and applies the
-null-threshold check.}
+\item{estimate_prior_method}{\code{"optim"} (default, Brent),
+\code{"uniroot"} (search multiple peaks using derivatives), or
+\code{"simple"} (compare the supplied variance with zero).}
 
 \item{check_null_threshold}{If the log-likelihood at prior variance zero is
 within this amount of the selected prior variance, set the prior variance
 to zero.}
 
-\item{prior_tol}{Prior-variance tolerance used by \code{\link{susie_get_pip}}.}
+\item{prior_tol}{Scaled prior-variance cutoff for PIPs and credible sets.}
 
 \item{coverage}{Coverage for credible-set construction. If \code{NULL},
 credible sets are not constructed and no no-LD hint is emitted.}

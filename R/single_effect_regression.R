@@ -88,38 +88,26 @@ compute_ser_statistics.ss <- function(data, params, model, l, ...) {
   if (!is.null(model$shat2_inflation))
     shat2 <- shat2 * model$shat2_inflation
 
-  if (params$unmappable_effects == "inf") {
-    return(list(betahat = betahat, shat2 = shat2, optim_init = model$V[l],
-                optim_bounds = c(0, 1), optim_scale = "linear"))
-  }
-  list(betahat = betahat, shat2 = shat2,
-       optim_init = log(max(c(betahat^2 - shat2, 1), na.rm = TRUE)),
-       optim_bounds = c(-30, 15), optim_scale = "log")
+  list(betahat = betahat, shat2 = shat2)
 }
 compute_ser_statistics.individual <- compute_ser_statistics.ss
 
 calculate_posterior_moments.ss <- function(data, params, model, V, l, ...,
-                                          ser_stats = nig_model_stats(params, model)) {
-  if (params$use_NIG) {
+    ser_stats = compute_ser_statistics(data, params, model, l)) {
+  if (isTRUE(params$use_NIG)) {
+    if (is.null(ser_stats$explained)) ser_stats <- nig_model_stats(params, model)
     moments <- nig_moments(nig_posterior_parameters(ser_stats, V))
     model$rv[l] <- sum(model$alpha[l, ] * moments$rv)
     model$nig$shape[l] <- moments$shape
     model$nig$rate[l, ] <- moments$rate
     model$nig$scale2[l, ] <- moments$scale2
   } else {
-    # Standard Gaussian posterior calculations
-    shat2 <- model$residual_variance / model$predictor_weights
-    if (!is.null(model$shat2_inflation))
-      shat2 <- shat2 * model$shat2_inflation
-
-    betahat <- model$residuals / model$predictor_weights
-    moments <- gaussian_ser_moments(betahat, shat2, V)
+    moments <- gaussian_ser_moments(ser_stats$betahat, ser_stats$shat2, V)
   }
-
-  # Store posterior moments in model
   store_ser_moments(model, l, moments)
 }
-calculate_posterior_moments.individual <- calculate_posterior_moments.ss
+calculate_posterior_moments.individual <- calculate_posterior_moments.rss_lambda <-
+  calculate_posterior_moments.ss
 
 #' @importFrom Matrix colSums
 #' @importFrom stats dnorm cor
@@ -133,8 +121,7 @@ ser_loglik <- function(data, params, model, V, ser_stats, l = NULL, ...) {
     lbf <- gaussian_ser_lbf(ser_stats$betahat, ser_stats$shat2, V)
   }
 
-  ser_res <- apply_ser_lbf(model, lbf, ser_stats$shat2, l,
-                           exact_prior = params$use_NIG || identical(params$estimate_prior_method, "EM"))
+  ser_res <- apply_ser_lbf(model, lbf, l)
 
   if (is.null(l)) return(ser_res$lbf_model)
   model <- ser_res$model
@@ -149,27 +136,6 @@ ser_loglik <- function(data, params, model, V, ser_stats, l = NULL, ...) {
 }
 loglik.ss <- loglik.individual <- ser_loglik
 
-#' @importFrom matrixStats logSumExp
-#' @keywords internal
-neg_loglik.ss <- function(data, params, model, V_param, ser_stats, ...) {
-  # Convert parameter to V based on optimization scale.  SuSiE-inf optimizes
-  # on the linear scale; the rest use the log scale.
-  V <- if (ser_stats$optim_scale == "log") exp(V_param) else V_param
-
-  if (params$unmappable_effects == "inf") {
-    pw   <- model$predictor_weights
-    infl <- if (!is.null(model$shat2_inflation)) model$shat2_inflation else 1
-    return(-logSumExp(
-      -0.5 * log(1 + V * pw / infl) +
-        V * model$residuals^2 / (2 * infl * (1 + V * pw / infl)) +
-        log(model$pi + sqrt(.Machine$double.eps))
-    ))
-  }
-
-  -ser_loglik(data, params, model, V, ser_stats)
-}
-neg_loglik.individual <- neg_loglik.ss
-
 #' Gaussian single-effect log Bayes factors
 #'
 #' Plain helper, not S3: once a backend has reduced its residual problem to
@@ -183,17 +149,18 @@ gaussian_ser_lbf <- function(betahat, shat2, V) {
   gaussian_ser_evaluator(betahat, shat2)(V)
 }
 
-# Brent varies only V. With prior weights, return the scalar objective.
+# With prior weights, return the mixture log BF.
 gaussian_ser_evaluator <- function(betahat, shat2, prior_weights = NULL) {
-  h <- 0.5 * betahat^2
-  s <- pmax(shat2, .Machine$double.eps)
+  s <- shat2
   missing <- !is.finite(betahat) | !is.finite(shat2)
+  s[s <= 0] <- .Machine$double.eps
+  z2 <- betahat^2 / s
   if (!is.null(prior_weights)) {
-    log_pi <- log(prior_weights + sqrt(.Machine$double.eps))
+    log_pi <- log(prior_weights)
     if (isTRUE(all(s == s[1L]))) s <- s[1L]
   }
   function(V) {
-    lbf <- -0.5 * log(1 + V / s) + h * V / (s * (V + s))
+    lbf <- 0.5 * (z2 * (V / (V + s)) - log1p(V / s))
     lbf[missing] <- 0
     if (is.null(prior_weights)) return(lbf)
     compute_posterior_weights(lbf + log_pi, log_only = TRUE)
@@ -207,22 +174,14 @@ gaussian_ser_evaluator <- function(betahat, shat2, prior_weights = NULL) {
 #'
 #' @keywords internal
 #' @noRd
-apply_ser_lbf <- function(model, lbf, shat2, l = NULL, exact_prior = FALSE) {
-  stable_res <- if (exact_prior)
-    list(lbf = lbf, lpo = lbf + log(model$pi))
-  else
-    lbf_stabilization(lbf, model$pi, shat2)
-  weights_res <- compute_posterior_weights(stable_res$lpo)
-
-  if (is.null(l))
-    return(list(model = model, lbf_model = weights_res$lbf_model,
-                weights = weights_res, stable = stable_res))
-
-  model$alpha[l, ]        <- weights_res$alpha
-  model$lbf[l]            <- weights_res$lbf_model
-  model$lbf_variable[l, ] <- stable_res$lbf
-  list(model = model, lbf_model = weights_res$lbf_model,
-       weights = weights_res, stable = stable_res)
+apply_ser_lbf <- function(model, lbf, l = NULL) {
+  post <- compute_posterior_weights(lbf + log(model$pi))
+  if (!is.null(l)) {
+    model$alpha[l, ] <- post$alpha
+    model$lbf[l] <- post$lbf_model
+    model$lbf_variable[l, ] <- lbf
+  }
+  list(model = model, lbf_model = post$lbf_model)
 }
 
 #' Gaussian posterior moments for one SER
@@ -232,8 +191,9 @@ apply_ser_lbf <- function(model, lbf, shat2, l = NULL, exact_prior = FALSE) {
 #' @keywords internal
 #' @noRd
 gaussian_ser_moments <- function(betahat, shat2, V) {
-  post_var  <- V * shat2 / (V + shat2)
-  post_mean <- post_var / shat2 * betahat
+  shrink <- V / (V + shat2)
+  post_var <- shrink * shat2
+  post_mean <- shrink * betahat
   no_info <- !is.finite(betahat) | !is.finite(shat2)
   post_var[no_info] <- 0
   post_mean[no_info] <- 0
@@ -328,15 +288,14 @@ post_loglik_prior_hook.default <- function(data, params, model, ser_stats,
 #' update step here while reusing the surrounding SER scaffolding.
 #'
 #' The default path implements the standard susieR scalar-V
-#' optimization (`optim` Brent / `uniroot` / `EM` / `simple` /
+#' optimization (`optim` / `uniroot` / `EM` / `simple` /
 #' `none`) plus the post-optimization null-threshold check.
 #'
 #' @param data Data object (e.g., `individual`, `ss`, `rss_lambda`,
 #'   or a downstream class such as `mv_individual`, `mf_individual`).
 #' @param params Validated params object.
 #' @param model Current SuSiE model object.
-#' @param ser_stats SER statistics and optimization parameters from
-#'   `compute_ser_statistics`.
+#' @param ser_stats SER statistics from `compute_ser_statistics`.
 #' @param l Index of the effect being updated. Used by downstream
 #'   methods that need per-effect state (e.g., the EM mixture-weight
 #'   path); the default method uses it only for diagnostic purposes.
@@ -367,59 +326,125 @@ optimize_prior_variance <- function(data, params, model, ser_stats,
   UseMethod("optimize_prior_variance")
 }
 
-#' Optimize a scalar SER prior variance
-#'
-#' Shared implementation for one-dimensional scalar-prior updates. Callers
-#' supply likelihood closures on the backend's optimization scale.
-#'
-#' @keywords internal
-#' @noRd
-optimize_scalar_prior_variance <- function(V_init, estimate_prior_method,
-                                           neg_loglik_fn, loglik_fn,
-                                           optim_init, optim_bounds,
-                                           optim_scale,
-                                           check_null_threshold = 0) {
-  V <- V_init
-  if (estimate_prior_method == "optim") {
-    V_param_opt <- optim(par = optim_init, fn = neg_loglik_fn,
-                         method = "Brent",
-                         lower = optim_bounds[1],
-                         upper = optim_bounds[2])$par
+# Compare in variance units, including the exact null outside any log search.
+select_prior_variance <- function(V, V_init, score, check_null_threshold) {
+  if (V != V_init && score(V) < score(V_init)) V <- V_init
+  if (score(0) + check_null_threshold >= score(V)) 0 else V
+}
 
-    V_new <- if (optim_scale == "linear") V_param_opt else exp(V_param_opt)
-    V_param_init <- if (optim_scale == "linear") V else log(V)
-    if (neg_loglik_fn(V_param_opt) > neg_loglik_fn(V_param_init))
-      V_new <- V
-    V <- V_new
-  } else if (estimate_prior_method == "uniroot") {
-    neg_loglik_grad <- function(V_param) {
-      h <- max(abs(V_param) * 1e-4, 1e-8)
-      (neg_loglik_fn(V_param + h) - neg_loglik_fn(V_param - h)) / (2 * h)
+optimize_gaussian_prior_variance <- function(betahat, shat2, pi, V_init, method,
+                                             check_null_threshold = 0) {
+  score <- gaussian_ser_evaluator(betahat, shat2, pi)
+  if (method == "simple")
+    return(select_prior_variance(V_init, V_init, score, check_null_threshold))
+
+  # Missing columns add a constant to the mixture and cannot move its peak.
+  active <- pi > 0 & is.finite(betahat) & is.finite(shat2)
+  s <- shat2[active]
+  s[s <= 0] <- .Machine$double.eps
+  b2 <- betahat[active]^2
+  # Each BF decreases beyond its own mode.
+  modes <- b2 - s
+  if (!any(modes > 0)) return(0)
+  top <- max(modes)
+  if (all(modes == top)) {
+    V <- top
+  } else if (method == "optim") {
+    # Brent on log(1 + V / unit) includes zero and is invariant to units.
+    unit <- min(s)
+    opt <- optimize(function(t) score(unit * expm1(t)), c(0, log1p(top / unit)),
+                    maximum = TRUE, tol = sqrt(.Machine$double.eps))
+    V <- if (score(top) >= opt$objective) top else unit * expm1(opt$maximum)
+  } else if (method == "uniroot") {
+    V <- gaussian_variance_uniroot(b2, s, pi[active], modes, top)
+  } else stop("Invalid option for estimate_prior_method: ", method)
+  select_prior_variance(V, V_init, score, check_null_threshold)
+}
+
+# For c = min(shat2), t = c/(c+V), H(t) = score(V) - log(t)/2 is convex:
+# it is log-sum-exp of terms const - log(1+d*t)/2 - betahat^2*t/(2*c*(1+d*t)),
+# d = shat2/c - 1 >= 0. A chord of H plus log(t)/2 bounds the entire interval.
+gaussian_variance_uniroot <- function(b2, s, pi, modes, top) {
+  unit <- min(s)
+  # Center each log BF at its own mode to avoid subtracting large log BFs.
+  peaks <- pmax(modes, 0)
+  base <- s + peaks
+  height <- log(pi) + 0.5 * (peaks / s - log1p(peaks / s))
+  height <- height - max(height)
+  ratio <- b2 / base
+  if (all(s == unit)) s <- unit
+  point <- function(v) {
+    y <- s + v
+    change <- log(base / y) - (peaks - v) / y * ratio
+    post <- compute_posterior_weights(height + 0.5 * change)
+    g <- (modes - v) / y / y
+    c(v, post$lbf_model, sum(post$alpha * g))
+  }
+  slope <- function(v) point(v)[3]
+  best <- peak <- point(0)
+  search <- function(left, right) {
+    a <- left[1]
+    b <- right[1]
+    # A bracket gives one stationary point, not necessarily the only one.
+    # Split there for full location accuracy; otherwise bisect log(unit + V).
+    root <- left[3] > 0 && right[3] < 0
+    if (root) {
+      v <- uniroot(slope, c(a, b), f.lower = left[3], f.upper = right[3],
+                   tol = .Machine$double.xmin)$root
+      root <- v > a && v < b
     }
-
-    V_root <- tryCatch(
-      uniroot(neg_loglik_grad, interval = optim_bounds,
-              extendInt = "yes",
-              tol = .Machine$double.eps^0.25)$root,
-      error = function(e) {
-        if (optim_scale == "linear") V else log(V)
-      }
-    )
-
-    V_new <- if (optim_scale == "linear") V_root else exp(V_root)
-    V_param_init <- if (optim_scale == "linear") V else log(V)
-    if (neg_loglik_fn(V_root) > neg_loglik_fn(V_param_init))
-      V_new <- V
-    V <- V_new
-  } else if (!estimate_prior_method %in% c("simple", "none")) {
-    stop("Invalid option for estimate_prior_method: ", estimate_prior_method)
+    if (!root) {
+      # Maximize the chord bound analytically. k = t(b)/t(peak);
+      # outside (t(b)/t(a), 1) the maximum is at an endpoint.
+      d <- (b - a) / (unit + a)
+      k <- (log1p(d) + 2 * (right[2] - left[2])) / d
+      if (k >= 1 || k <= 1 / (1 + d)) return()
+      upper <- right[2] + (k - 1 - log(k)) / 2
+      if (upper <= best[2] + .Machine$double.eps * max(1, abs(best[2]))) return()
+      v <- a + (b - a) / (1 + sqrt(1 + d))
+      if (v <= a || v >= b) return()
+    }
+    mid <- point(v)
+    if (root) mid[3] <- 0
+    if (mid[2] > best[2]) best <<- mid
+    if (mid[3] == 0 && mid[2] > peak[2]) peak <<- mid
+    search(mid, right)
+    search(left, mid)
   }
 
-  if (estimate_prior_method != "none" &&
-      loglik_fn(0) + check_null_threshold >= loglik_fn(V))
-    V <- 0
+  left <- best
+  right <- point(top)
+  if (right[2] > best[2]) best <- right
+  if (right[3] == 0 && right[2] > peak[2]) peak <- right
+  search(left, right)
+  # Near a smooth maximum, distinct V can round to the same log-sum-exp.
+  roundoff <- .Machine$double.eps * (1 + abs(best[2]) + log(length(modes)))
+  if (peak[2] >= best[2] - roundoff) peak[1] else best[1]
+}
 
-  V
+# Generic scalar objectives from downstream models have no Gaussian bounds.
+optimize_scalar_prior_variance <- function(V_init, estimate_prior_method, score,
+                                           scale = 1, check_null_threshold = 0) {
+  if (estimate_prior_method == "none") return(V_init)
+  V <- V_init
+  if (estimate_prior_method %in% c("optim", "uniroot")) {
+    bounds <- c(-30, 15)
+    objective <- function(t) score(scale * exp(t))
+    if (estimate_prior_method == "optim") {
+      opt <- optimize(objective, bounds, maximum = TRUE, tol = sqrt(.Machine$double.eps))
+      V <- scale * exp(opt$maximum)
+    } else {
+      gradient <- function(t) {
+        h <- max(abs(t) * 1e-4, 1e-8)
+        (objective(t + h) - objective(t - h)) / (2 * h)
+      }
+      V <- tryCatch(scale * exp(uniroot(gradient, bounds, extendInt = "yes")$root),
+                    error = function(e) V_init)
+    }
+  } else if (estimate_prior_method != "simple") {
+    stop("Invalid option for estimate_prior_method: ", estimate_prior_method)
+  }
+  select_prior_variance(V, V_init, score, check_null_threshold)
 }
 
 # Decrease in KL at fixed posterior for an EM variance ratio d = Vnew / V.
@@ -445,37 +470,31 @@ optimize_prior_variance.default <- function(data, params, model, ser_stats,
                                             V_init  = NULL) {
   method <- params$estimate_prior_method
   nig <- isTRUE(params$use_NIG)
-  fast <- method != "EM" && fixed_design(data) &&
-    identical(ser_stats$optim_scale, "log") && (!nig || !is.null(ser_stats$explained))
+  fast <- method != "EM" && (fixed_design(data) || (!nig && identical(class(data)[1], "ss_mixture")))
+  scale <- prior_variance_scale(model)
   if (fast) {
     # Only consecutive, identical variance searches can share an optimum.
-    key <- list(V_init, ser_stats, model$pi, method, params$check_null_threshold)
+    key <- list(V_init, ser_stats, model$pi, method, scale, params$check_null_threshold)
     last <- model$runtime$prior_opt
     if (identical(last$key, key, num.eq = FALSE))
       return(list(V = last$V, model = model))
 
-    score <- if (nig) nig_ser_evaluator(ser_stats, model$pi)
-    else gaussian_ser_evaluator(ser_stats$betahat, ser_stats$shat2, model$pi)
-    neg <- function(t) -score(exp(t))
+    if (nig) score <- nig_ser_evaluator(ser_stats, model$pi)
   } else {
     score <- function(V) loglik(data, params, model, V, ser_stats)
-    neg <- function(t) neg_loglik(data, params, model, t, ser_stats)
   }
 
-  if (nig && method == "optim") {
+  if (fast && !nig) {
+    V <- optimize_gaussian_prior_variance(ser_stats$betahat, ser_stats$shat2,
+                                          model$pi, V_init, method, params$check_null_threshold)
+  } else if (nig && method == "optim") {
     V <- optimize_nig_variance(score, V_init, model$predictor_weights, model$pi)
   } else if (method == "EM") {
     V <- em_update_prior_variance(data, params, model, alpha, moments, V_init)
     if (isTRUE(params$pair_updates) && V > 0 && V_init > 0)
       model$KL[l] <- model$KL[l] - em_kl_gain(V / V_init)
   } else {
-    V <- optimize_scalar_prior_variance(
-      V_init = V_init, estimate_prior_method = method,
-      neg_loglik_fn = neg, loglik_fn = score,
-      optim_init = ser_stats$optim_init,
-      optim_bounds = ser_stats$optim_bounds,
-      optim_scale = ser_stats$optim_scale,
-      check_null_threshold = params$check_null_threshold)
+    V <- optimize_scalar_prior_variance(V_init, method, score, scale, params$check_null_threshold)
   }
 
   if (nig && method != "none" && score(V) <= params$check_null_threshold)

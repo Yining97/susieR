@@ -75,7 +75,7 @@ initialize_fitted.individual <- function(data, mat_init) {
 # statistics, posterior moments, and log-likelihood calculations for the ELBO.
 #
 # Functions: compute_residuals, compute_ser_statistics, SER_posterior_e_loglik,
-# calculate_posterior_moments, compute_kl, get_ER2, Eloglik, loglik, neg_loglik
+# calculate_posterior_moments, compute_kl, get_ER2, Eloglik, loglik
 # =============================================================================
 
 # A null effect can leave the same residual for the next SER or TER.
