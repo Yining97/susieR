@@ -520,6 +520,20 @@ test_that("TER retains a paired posterior with EM and an excluded predictor", {
   expect_gte(susie_get_objective(warm), susie_get_objective(f) - 1e-7)
 })
 
+test_that("the paired log BF compares the pair with the partner alone", {
+  # With identical predictors, the Gaussian pair posterior is exact.
+  data <- structure(list(X = matrix(1, 1, 2)), class = "ss")
+  m <- create_base_model(2, 2, X_attr = c(1, 1))
+  m$mu[] <- 2
+  m$residuals <- c(4, 4)
+  m$KL[] <- NA_real_
+  m$pair <- initialize_pair(data, m, 1:2)
+  fit <- paired_effect_regression(data, list(), m, 1)
+  expected <- dnorm(6, sd = sqrt(3), log = TRUE) - dnorm(6, sd = sqrt(2), log = TRUE)
+  expect_equal(fit$lbf[1], expected)
+  expect_equal(fit$lbf_variable[1, ], rep(expected, 2))
+})
+
 test_that("TER initializes the covariance at the two selected positions", {
   x <- setup_ss_data(p = 3, L = 2)
   m <- x$model
@@ -555,6 +569,7 @@ test_that("TER gives the same split from individual data and summary statistics"
   expect_setequal(unlist(raw$sets$cs, use.names = FALSE), c(1, ncol(X)))
   for (other in list(suff, rss, factor, sparse)) {
     expect_equal(unname(other$alpha), unname(raw$alpha))
+    expect_equal(unname(other$lbf_variable), unname(raw$lbf_variable))
     expect_equal(other$elbo, raw$elbo)
   }
 })
@@ -693,6 +708,7 @@ test_that("TER commits only after the new fit converges", {
              convergence_method = "pip")
   expect_equal(fit$ter$accepted, 1)
   expect_true(fit$pair$rho > 0 && fit$pair$rho < 1)
+  expect_equal(sweep(exp(fit$lbf_variable - fit$lbf), 2, fit$pi, "*"), fit$alpha)
   expect_equal(fit$V, rowSums(fit$alpha * fit$mu2), tolerance = 1e-12)
   expect_identical(names(fit$pip), letters[1:3])
   expect_equal(sort(unlist(fit$sets$cs, use.names = FALSE)), 1:2)

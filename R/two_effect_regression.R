@@ -123,6 +123,7 @@ propose_ter_refinement <- function(data, params, model) {
   if (params$pair_updates && all(model$V[rows] > 0)) {
     model$pair <- initialize_pair(data, model, rows, sites == q$i)
     if (is.null(model$pair)) return(list(trial = NULL, margin = margin))
+    model$KL[b] <- NA_real_
   }
   for (l in rows) model <- single_effect_update(data, params, model, l)
   # Only the original fixed designs use the bounded second-pass scan.
@@ -178,6 +179,19 @@ pair_margin <- function(data, model, rows, cost) {
   max(0, change + correction(pair) - correction(model$pair))
 }
 
+# KL of the partner marginal against its SER posterior with both rows removed.
+partner_kl <- function(data, model, b, u) {
+  if (is.na(model$KL[b])) model <- set_effect_scale(model, b, u)
+  d <- model$predictor_weights
+  s <- model$sigma2
+  mean_b <- model$alpha[b, ] * model$mu[b, ]
+  g <- effect_product(data, model, b, mean_b)
+  if (inherits(data, "individual")) g <- compute_Xty(data$X, g)
+  r <- model$residuals + g
+  log_bf <- gaussian_ser_evaluator(r / d, s / d, model$pi)(model$V[b])
+  log_bf - sum(r * mean_b) / s + ter_row_cost(model, b, d, s)
+}
+
 # One coordinate of the coupled posterior, conditional on its partner.
 paired_effect_regression <- function(data, params, model, l) {
   p <- model$pair
@@ -185,7 +199,8 @@ paired_effect_regression <- function(data, params, model, l) {
   other <- 3L - k
   V <- model$V[l]
   s <- model$sigma2
-  t <- pair_product(data, model$alpha[p$rows[other], ] * p$u[other, ]) / s
+  b <- p$rows[other]
+  t <- pair_product(data, model$alpha[b, ] * p$u[other, ]) / s
   w <- 1 / (1 / V + model$predictor_weights / s)
   score <- model$residuals / s
   mu <- w * score
@@ -193,10 +208,10 @@ paired_effect_regression <- function(data, params, model, l) {
   x <- p$rho * abs(t) * sd
   f <- (sqrt(x^2 + 4) + x) / 2
   u <- ifelse(t > 0, -1, 1) * sd * f
-  # Report conditional Bayes factors and adjust location probabilities for dependence.
   lbf <- (log(w / V) + score * mu) / 2
-  lp <- log(model$pi) + lbf
-  post <- compute_posterior_weights(lp + x * f / 2 + log(f))
+  shift <- x * f / 2
+  log_f <- log(f)
+  post <- compute_posterior_weights(log(model$pi) + lbf + shift + log_f)
   h <- -sum(post$alpha * u * t)
   rho <- 2 * h / (1 + sqrt(1 + 4 * h^2))
   mu2 <- mu^2 + u^2
@@ -204,13 +219,15 @@ paired_effect_regression <- function(data, params, model, l) {
   gain <- post$lbf_model + em_kl_gain(Vnew / V) +
     (rho - p$rho) * h + pair_entropy(rho)
   if (gain <= 0) return(clear_effects(params, model, l))
+  # The conditional BF uses the partner-only SER as its null.
+  offset <- pair_entropy(p$rho) - partner_kl(data, model, b, p$u[other, ])
   model$pair$rho <- rho
   model$pair$cross <- -s * rho * h
   model$pair$u[k, ] <- u
   model$alpha[l, ] <- post$alpha
   model$mu[l, ] <- mu
-  model$lbf_variable[l, ] <- lbf
-  model$lbf[l] <- compute_posterior_weights(lp, log_only = TRUE)
+  model$lbf_variable[l, ] <- lbf + shift + log_f + offset
+  model$lbf[l] <- post$lbf_model + offset
   model$V[l] <- Vnew
   set_effect_scale(model, l, u, mu2)
 }
